@@ -142,7 +142,7 @@ regression test. Tests use loopback fixtures, `example.com` hosts, and fake
 tokens only. Before sending a change, run:
 
 ```bash
-npm run verify   # privacy tests, secret and private-data scans, typecheck, lint, test, build, OpenAPI, pack
+npm run verify   # privacy tests, secret and private-data scans, document versions, typecheck, lint, test, build, OpenAPI, pack
 ```
 
 `npm run cli:check`, `npm run chat:check`, `npm run schedule:check`, and

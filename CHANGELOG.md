@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- `npm run verify` (and so CI) fails when a document names a version that is no longer current
+  (`npm run check:doc-versions`): Ardent and Ardent client package and image versions, the
+  Emberfold release Ardent depends on, links into a Hive suite release, and "Magnus X.Y.Z pins …"
+  or "Hive X.Y.Z pins …" claims, which name no version because Magnus and the signed suite release
+  manifest are their only sources. "From Magnus 3.3.0" minimums are not checked.
+
 ## 3.6.0 - 2026-11-28
 
 ### Upgrade notes
