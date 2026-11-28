@@ -7,7 +7,8 @@
 # check read as "no match". A clean large input must pass, and a commit that only removes a
 # term that is already published must be pushable without bypassing the hooks. Also covered:
 # message lines starting with #, non-ASCII file names, per-line pattern validation, unreadable
-# or CRLF denylists, file names kept out of error output, and which remote counts as published.
+# or CRLF denylists, file names kept out of error output, which remote counts as published, and
+# existing remote branches rebased onto, or merged with, a main that holds a published term.
 #
 # Uses only a fake term from a test-only terms file, in disposable repositories.
 set -euo pipefail
@@ -87,8 +88,8 @@ many_commits() {
   } | git fast-import --quiet
 }
 zero=0000000000000000000000000000000000000000
-push() { # push <branch> [remote]: runs the pre-push hook for a new branch, as `git push` would
-  printf 'refs/heads/%s %s refs/heads/%s %s\n' "$1" "$(git rev-parse "$1")" "$1" "$zero" > "$WORK/push"
+push() { # push <branch> [remote] [remote tip]: runs the pre-push hook as `git push` would
+  printf 'refs/heads/%s %s refs/heads/%s %s\n' "$1" "$(git rev-parse "$1")" "$1" "${3:-$zero}" > "$WORK/push"
   git checkout -q -f "$1"
   run bash .githooks/pre-push "${2:-origin}" "file://$WORK/remote.git" < "$WORK/push"
 }
@@ -171,6 +172,38 @@ if grep -qF -- '--patch' .githooks/pre-push; then
   push binary-add
   expect_status 1 "pre-push of a branch whose history adds a term in a -diff file"
 fi
+
+# --- an existing remote branch rebased onto, or merged with, a newer main ------------------
+# main on the remote now holds a commit that names a term (in its message and its patch) and
+# the commit that removed it again. A feature branch that already exists on the remote and is
+# rebased onto that main, or merges it, must push; a new flagged commit in the same push fails.
+git checkout -q -f clean
+git checkout -q -b feature
+printf 'feature\n' > feature.txt
+git add feature.txt
+git commit -qm 'feat: one'
+feature_tip="$(git rev-parse HEAD)"
+git update-ref refs/remotes/origin/feature "$feature_tip"
+git update-ref refs/remotes/origin/main removal
+git checkout -q -b feature-rebased removal
+printf 'feature\n' > feature.txt
+git add feature.txt
+git commit -qm 'feat: one'
+push feature-rebased origin "$feature_tip"
+expect_status 0 "pre-push of an existing branch rebased onto a main that holds a published term"
+git checkout -q -b feature-merged "$feature_tip"
+git merge -q --no-edit removal
+push feature-merged origin "$feature_tip"
+expect_status 0 "pre-push of an existing branch that merged a main holding a published term"
+git checkout -q -b feature-rebased-leak feature-rebased
+printf 'more\n' >> feature.txt
+git add feature.txt
+git commit -qm "feat: name $TERM_VALUE"
+push feature-rebased-leak origin "$feature_tip"
+expect_status 1 "pre-push of a rebased existing branch with a new flagged commit"
+# A push to a URL has no published refs to skip, but the remote branch tip still bounds it.
+push feature-merged "file://$WORK/remote.git" "$feature_tip"
+expect_status 1 "pre-push to a URL of a merge that brings in a flagged commit"
 
 # --- file names and denylist handling (a fresh repository) ---------------------------------
 fresh() {

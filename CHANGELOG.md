@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- The pre-push hook also skips commits the push target already has when the remote branch
+  exists, so a branch rebased onto, or merged with, a main that holds an already-published
+  flagged commit can be pushed. New commits in the push are still checked. Repository tooling
+  only; nothing to do when upgrading.
 - The private-data check (`scripts/check-private-data.sh`) fails closed. A commit-message input
   large enough to fill a pipe, such as a new branch's whole history at pre-push, passed even when
   it named a private term: `grep -q` exited early and the resulting SIGPIPE read as "no match". An

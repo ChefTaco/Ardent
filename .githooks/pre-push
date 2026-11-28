@@ -7,11 +7,11 @@ GITLEAKS_PUSH_INPUT="$(mktemp)"
 trap 'rm -f "$GITLEAKS_PUSH_INPUT"' EXIT
 cat > "$GITLEAKS_PUSH_INPUT"
 bash "$ROOT_DIR/scripts/gitleaks.sh" --pre-push < "$GITLEAKS_PUSH_INPUT"
-# Outgoing commits only. A new branch is compared with the tracking branches of the remote
-# being pushed to, so history already published there is not re-read: one old match would
-# otherwise block every new branch, including the one that removes it. Other remotes' refs
-# (which may be stale) never count, and a push to a URL rather than a configured remote checks
-# the whole history.
+# Outgoing commits only. Every push is compared with the tracking branches of the remote being
+# pushed to, so history already published there is not re-read: one old match would otherwise
+# block every new branch, including the one that removes it, and every branch rebased onto (or
+# merged with) a main that holds it. Other remotes' refs (which may be stale) never count, and
+# a push to a URL rather than a configured remote checks everything not on the remote branch.
 published=()
 if [[ -n "${1:-}" ]] && git remote get-url "$1" >/dev/null 2>&1; then
   remote_glob="${1//\\/\\\\}"
@@ -23,7 +23,12 @@ fi
 zero=0000000000000000000000000000000000000000
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   [[ "$local_sha" == "$zero" ]] && continue
-  if [[ "$remote_sha" == "$zero" ]]; then range=("$local_sha" ${published[@]+"${published[@]}"}); else range=("$remote_sha..$local_sha"); fi
+  # An existing remote branch also bounds the range; when its tip is unknown here, everything
+  # not on the push target is checked.
+  range=("$local_sha" ${published[@]+"${published[@]}"})
+  if [[ "$remote_sha" != "$zero" ]] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    range=("$local_sha" "^$remote_sha" ${published[@]+"${published[@]}"})
+  fi
   msg_file="$(mktemp)"
   git log --format='%B' "${range[@]}" > "$msg_file"
   bash "$ROOT_DIR/scripts/check-private-data.sh" --message "$msg_file" || { rm -f "$msg_file"; exit 1; }
