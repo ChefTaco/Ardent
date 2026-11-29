@@ -5997,6 +5997,15 @@
                           "enum": [
                             2
                           ]
+                        },
+                        "extensions": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          }
                         }
                       },
                       "required": [

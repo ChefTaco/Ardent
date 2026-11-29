@@ -28,14 +28,14 @@ export class HiveMemClient {
     this.workspaceId = workspace;
     this.agentId = config.agent_id;
   }
-  async #request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<unknown> {
+  async #request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, idempotencyKey?: string): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     const cancel = () => controller.abort(signal?.reason);
     signal?.addEventListener('abort', cancel, { once: true });
     try {
       if (signal?.aborted) controller.abort(signal.reason);
-      const response = await fetch(new URL(path, this.base.endsWith('/') ? this.base : `${this.base}/`), { method, headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'manual', signal: controller.signal });
+      const response = await fetch(new URL(path, this.base.endsWith('/') ? this.base : `${this.base}/`), { method, headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}`, ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'manual', signal: controller.signal });
       if (!response.ok) throw new Error(`HiveMem HTTP ${response.status}`);
       if (response.status === 204) return null;
       return await response.json() as unknown;
@@ -74,6 +74,17 @@ export class HiveMemClient {
     const memory = Memory.parse(result);
     if (memory.agent_id !== this.agentId || memory.scope !== 'private' ||
       (memory.workspace_id && memory.workspace_id !== this.workspaceId)) throw new Error('HiveMem acknowledged a mismatched owner or scope');
+    return memory;
+  }
+  /** Idempotent profile-private projection of a completed development episode. */
+  async projectDevelopment(input: { revision: string; content: string; taskId: string }, signal?: AbortSignal): Promise<MemoryRecord> {
+    const value = z.object({ revision: z.string().uuid(), taskId: z.string().uuid(), content: z.string().trim().min(1).max(5000) }).strict().parse(input);
+    const result = await this.#request('v1/memories', 'POST', { content: value.content, type: 'episodic', scope: 'private',
+      source: 'conversation', workspace_id: this.workspaceId, metadata: { source_revision: value.revision, ardent_task_id: value.taskId,
+        application: 'ardent-development' } }, signal, 'development-' + value.revision);
+    const memory = Memory.parse(result);
+    if (memory.agent_id !== this.agentId || memory.scope !== 'private' || memory.workspace_id !== this.workspaceId)
+      throw new Error('HiveMem acknowledged a mismatched development projection');
     return memory;
   }
   async storeDirect(content: string, type: 'episodic' | 'semantic', taskId: string, sessionId?: string, signal?: AbortSignal): Promise<MemoryRecord> {

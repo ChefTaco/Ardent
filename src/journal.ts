@@ -53,7 +53,7 @@ export type JournalLedgerRule = { readonly kind: 'ledger' };
 /** A table with its own rule, described in `description`. */
 export type JournalSpecialRule = {
   readonly kind: 'special';
-  readonly rule: 'a2a_tasks' | 'a2a_team_child_claims' | 'a2a_request_receipts' | 'channel_inbound' | 'admission_fence' | 'task_recovery';
+  readonly rule: 'a2a_tasks' | 'a2a_team_child_claims' | 'a2a_request_receipts' | 'channel_inbound' | 'admission_fence' | 'task_recovery' | 'lucent_projection';
 };
 export type JournalTableRule = (JournalStateRule | JournalPassiveRule | JournalLedgerRule | JournalSpecialRule) & { readonly description: string };
 
@@ -134,9 +134,18 @@ export const JOURNAL_TABLES: Readonly<Record<string, JournalTableRule>> = Object
   a2a_inbound_push: passive('Received A2A push events.'),
 });
 
+const OPTIONAL_JOURNAL_TABLES: Readonly<Record<string, JournalTableRule>> = {
+  lucent_events_v1: passive('Cognitive observations.'),
+  lucent_state_v1: passive('Active cognitive policy pointer and generation.'),
+  lucent_policies_v1: passive('Cognitive policy versions.'),
+  lucent_beliefs_v1: passive('Scoped self-model history.'),
+  lucent_runs_v1: state('status', ['running'], [], ['completed','interrupted'], 'Admitted cognitive study.'),
+  lucent_projection_v1: {kind:'special',rule:'lucent_projection',description:'Unpublished cognitive memory projections.'}
+};
+
 /** The machine-readable policy: what `ardent journal policy` prints. */
-export function journalPolicy(): { policy_version: number; tables: Record<string, JournalTableRule> } {
-  return { policy_version: JOURNAL_POLICY_VERSION, tables: { ...JOURNAL_TABLES } };
+export function journalPolicy(): { policy_version: number; tables: Record<string, JournalTableRule>; optional_tables: Record<string, JournalTableRule> } {
+  return { policy_version: JOURNAL_POLICY_VERSION, tables: { ...JOURNAL_TABLES }, optional_tables: { ...OPTIONAL_JOURNAL_TABLES } };
 }
 
 export type JournalTableStatus = {
@@ -187,7 +196,7 @@ function inspectOpen(db: Database): JournalStatus {
   const count = (sql: string) => z.object({ count: z.number().int() }).parse(db.prepare(sql).get()).count;
   const tables: JournalTableStatus[] = [];
   for (const row of rows) {
-    const rule = Object.hasOwn(JOURNAL_TABLES, row.name) ? JOURNAL_TABLES[row.name] : undefined;
+    const rule = Object.hasOwn(JOURNAL_TABLES, row.name) ? JOURNAL_TABLES[row.name] : Object.hasOwn(OPTIONAL_JOURNAL_TABLES, row.name) ? OPTIONAL_JOURNAL_TABLES[row.name] : undefined;
     const result: JournalTableStatus = { name: row.name, kind: rule?.kind ?? 'unclassified', active: 0, unknown: 0, unsupported: 0 };
     tables.push(result);
     const problems: string[] = [];
@@ -223,6 +232,10 @@ function inspectOpen(db: Database): JournalStatus {
         continue;
       }
       switch (rule.rule) {
+        case 'lucent_projection': {
+          if (!missing('revision', 'memory_id')) result.active = count('SELECT count(*) AS count FROM lucent_projection_v1 WHERE memory_id IS NULL');
+          break;
+        }
         case 'a2a_tasks': {
           if (missing('status', 'task_json')) break;
           if (columns.has('state')) unsupported('unexpected state column');

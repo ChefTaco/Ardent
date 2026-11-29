@@ -175,3 +175,18 @@ identity instead of creating a second consumer under a renamed transport.
 Extensions should
 use `ctx.runtime.store` for the active journal and must not introduce a second
 SQLite driver or rewrite another extension's state.
+
+### Cognitive integrations
+
+A plugin can set a positive integer `capabilityVersion`. Profile status advertises it under
+`capabilities.extensions[plugin.name]`. For direct llama.cpp tasks, `cognitiveStrategy`
+can select one of the host-defined verification, source comparison or formatting strategies with
+a revision ID. Ardent fits that guidance inside the regular input budget and journals admission.
+A preview cannot activate a strategy. The synchronous `modelBoundary` observer receives a
+prepared event with the final message digests, tool-schema digest, tokenizer method, budget and
+compaction counts. Compatible fitters include per-message source dispositions. The event identifies the strategy revision actually admitted for this task. Completion and failure share the same request ID. The backend-reported model
+and usage are nullable. Keep observer work to bookkeeping in the profile journal.
+
+A plugin can implement `observesModel(ctx)` to bypass observation work when disabled.
+`completedDirectTask(ctx, task)` receives the final durable state of a completed direct task.
+Keep it synchronous. The runtime journals observer errors separately from the user's answer.

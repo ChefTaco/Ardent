@@ -476,6 +476,28 @@ describe('message and tool lifecycle hooks', () => {
       return { ok: true };
     } });
 
+  it('observes the fitted request before inference, without exposing its text or reasoning', async () => {
+    const boundaries: string[] = [];
+    const runtime = await hookRuntime([{name:'inspector', capabilityVersion:1,
+      completedDirectTask(ctx,task) {boundaries.push('durable:'+ctx.runtime.store.get(task.id)?.state);},
+      cognitiveStrategy: () => ({strategy:'compare_sources',revision:'policy-1'}),
+      modelBoundary(_ctx, event) {
+        boundaries.push(event.stage);
+        expect(event.admittedPolicy).toBe('policy-1');
+        expect(Object.isFrozen(event)).toBe(true);
+        expect(JSON.stringify(event)).not.toContain('private fixture');
+      }
+    }], [{content:'done',toolCalls:[]}]);
+    try {
+      const task = runtime.accept('private fixture','operator','direct');
+      await runtime.run(task.id,{});
+      expect(boundaries).toEqual(['prepared','completed','durable:completed']);
+      expect(runtime.store.events(task.id).some(event=>event.kind==='plugin_hook_failed')).toBe(false);
+      expect(runtime.store.events(task.id).some(event=>event.kind==='cognitive_strategy_admitted')).toBe(true);
+      expect(vi.mocked(LlamaCppBackend.prototype.complete).mock.calls[0]?.[0][1]?.content).toContain('Compare the authority');
+    } finally {runtime.close();}
+  });
+
   it('follows a channel message from receipt through persistence, the task and transformed delivery', async () => {
     const seen: string[] = [];
     const runtime = await hookRuntime([
