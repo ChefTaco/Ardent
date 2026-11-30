@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.8.3
+
+### Fixed
+
+- The journal policy classified `lucent_beliefs_v2`, `lucent_reviews_v1` and `lucent_fidelity_v1` as passive, but each has a `status` column, which the inspector reports as unsupported. A stopped profile with Lucent 0.2 was therefore never idle, so Magnus refused its native backups and upgrades. They are now state tables whose every status is settled. The journal test uses Lucent 0.2's real table definitions (`test/fixtures/lucent-0.2-journal.sql`).
+
 ## 3.8.2
 
 ### Added
