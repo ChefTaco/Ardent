@@ -141,14 +141,14 @@ const OPTIONAL_JOURNAL_TABLES: Readonly<Record<string, JournalTableRule>> = {
   lucent_beliefs_v1: passive('Scoped self-model history.'),
   lucent_runs_v1: state('status', ['running'], [], ['completed','interrupted'], 'Admitted cognitive study.'),
   lucent_projection_v1: {kind:'special',rule:'lucent_projection',description:'Unpublished cognitive memory projections.'},
-  lucent_beliefs_v2: passive('Append-only self-model belief lineages.'),
+  lucent_beliefs_v2: state('status', [], [], ['proposed','testing','validated','refuted','retired'], 'Append-only self-model belief lineages; a belief under test waits for a study, not for the runtime.'),
   lucent_strategies_v1: passive('Agent-authored strategy revisions.'),
   lucent_screens_v1: passive('Safety screen verdicts for authored strategies.'),
-  lucent_reviews_v1: passive('Operator reviews of screened strategies; a pending review waits for a person, not for the runtime.'),
+  lucent_reviews_v1: state('status', [], [], ['pending','approved','rejected','superseded'], 'Operator reviews of screened strategies; a pending review waits for a person, not for the runtime.'),
   lucent_predictions_v1: passive('Prospective self-predictions on sampled tasks.'),
   lucent_outcomes_v1: passive('Observed task outcomes for self-predictions.'),
   lucent_discrepancies_v1: passive('Monitor discrepancies.'),
-  lucent_fidelity_v1: passive('Attention fidelity results.'),
+  lucent_fidelity_v1: state('status', [], [], ['scored','insufficient-sources','self-report-invalid','unstable-baseline','no-inference','budget-exhausted','error'], 'Attention fidelity results.'),
   lucent_budget_v1: passive('Daily cognitive call budgets.'),
   lucent_study_requests_v1: state('status', ['running'], [], ['queued','completed','interrupted'], 'Queued and admitted study requests from scheduled reflection.')
 };

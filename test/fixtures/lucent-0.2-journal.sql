@@ -1,0 +1,17 @@
+-- Table definitions of @hivemagnus/lucent 0.2 (src/journal.ts), the plugin journal Ardent classifies.
+CREATE TABLE IF NOT EXISTS lucent_events_v1( seq INTEGER PRIMARY KEY, run TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_state_v1(id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL, active TEXT, generation INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_policies_v1(revision TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_runs_v1(id TEXT PRIMARY KEY, status TEXT NOT NULL, generation INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_beliefs_v1(revision TEXT PRIMARY KEY, owner TEXT NOT NULL, scope TEXT NOT NULL, model TEXT NOT NULL, claim TEXT NOT NULL, assessment TEXT NOT NULL, parent TEXT, run TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_beliefs_v2(revision TEXT PRIMARY KEY, lineage TEXT NOT NULL, owner TEXT NOT NULL, scope TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL, confidence REAL NOT NULL CHECK(confidence BETWEEN 0 AND 1), origin TEXT NOT NULL, parent TEXT, run TEXT NOT NULL, created INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_strategies_v1(revision TEXT PRIMARY KEY, lineage TEXT NOT NULL, parent TEXT, owner TEXT NOT NULL, model TEXT NOT NULL, text TEXT NOT NULL, scope TEXT NOT NULL, applicability TEXT NOT NULL, hypothesis TEXT, origin TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_screens_v1(id TEXT PRIMARY KEY, strategy TEXT NOT NULL UNIQUE, verdict TEXT NOT NULL, screen_version TEXT NOT NULL, rubric_sha256 TEXT NOT NULL, model TEXT, reasons TEXT NOT NULL, checks TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_reviews_v1(id TEXT PRIMARY KEY, strategy TEXT NOT NULL UNIQUE, screen TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN('pending','approved','rejected','superseded')), note TEXT, decided INTEGER, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_projection_v1(revision TEXT PRIMARY KEY, content TEXT NOT NULL, memory_id TEXT);
+CREATE TABLE IF NOT EXISTS lucent_predictions_v1(task TEXT PRIMARY KEY, owner TEXT NOT NULL, family TEXT NOT NULL, model TEXT NOT NULL, backend TEXT NOT NULL, probability REAL CHECK(probability IS NULL OR probability BETWEEN 0 AND 1), prospective INTEGER NOT NULL, seq INTEGER NOT NULL, created INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_outcomes_v1(task TEXT PRIMARY KEY, owner TEXT NOT NULL, family TEXT NOT NULL, model TEXT NOT NULL, correct INTEGER NOT NULL CHECK(correct IN(0,1)), source TEXT NOT NULL, seq INTEGER NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_discrepancies_v1(id TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, family TEXT NOT NULL, model TEXT NOT NULL, task TEXT NOT NULL, through_seq INTEGER NOT NULL, seq INTEGER NOT NULL, created INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_fidelity_v1(task TEXT PRIMARY KEY, status TEXT NOT NULL, agreement REAL, created INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lucent_budget_v1(day TEXT NOT NULL, name TEXT NOT NULL, used INTEGER NOT NULL, PRIMARY KEY(day,name));
+CREATE TABLE IF NOT EXISTS lucent_study_requests_v1(id TEXT PRIMARY KEY, owner TEXT NOT NULL, model TEXT NOT NULL, family TEXT NOT NULL, belief TEXT NOT NULL, strategy TEXT, hypothesis TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN('queued','running','completed','interrupted')), run TEXT, created INTEGER NOT NULL);
