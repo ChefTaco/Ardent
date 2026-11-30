@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.8.0
 
-Planned as 3.8.0. Magnus must move its Ardent pin and regenerate its contract (the status
+Magnus must move its Ardent pin and regenerate its contract (the status
 response gains `capabilities.cognitive_hooks`; the configuration schema gains `plugins_config`).
 
 ### Added
