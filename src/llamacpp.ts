@@ -6,7 +6,7 @@ import { AttemptError, isTransportError, responseFailure, retryWithPolicy, type 
 
 export type ChatMessage = import('@hivemagnus/emberfold').ChatMessage;
 export type ModelToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
-export type ModelReply = { content: string; reasoning?: string; toolCalls: ModelToolCall[]; usage?: { promptTokens?: number; completionTokens?: number } };
+export type ModelReply = { reportedModel?: string; content: string; reasoning?: string; toolCalls: ModelToolCall[]; usage?: { promptTokens?: number; completionTokens?: number } };
 export type LlamaCapabilities = { modelListed: boolean | null; contextTokens: number | null; supportsTools: boolean | null; supportsReasoningEffort: boolean | null; sampling: { temperature: number | null; topP: number | null }; reasoningFormat: string | null; chatFormat: string | null };
 
 /** One repeated model request, for the task journal (`model_retry`). */
@@ -52,8 +52,8 @@ export function llamaEndpoint(base: string, operation: 'chat/completions' | 'cha
 }
 
 const ToolCall = z.object({ id: z.string().min(1), type: z.literal('function'), function: z.object({ name: z.string().min(1), arguments: z.string() }) });
-const FullResponse = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string().nullable().optional(), reasoning_content: z.string().optional(), tool_calls: z.array(ToolCall).optional() }) })).min(1), usage: z.object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional() }).optional() });
-const Delta = z.object({ choices: z.array(z.object({ delta: z.object({ content: z.string().nullable().optional(), reasoning_content: z.string().nullable().optional(), tool_calls: z.array(z.object({ index: z.number().int().nonnegative(), id: z.string().optional(), type: z.literal('function').optional(), function: z.object({ name: z.string().optional(), arguments: z.string().optional() }).optional() })).optional() }) })), usage: z.object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional() }).nullable().optional() });
+const FullResponse = z.object({ model: z.string().max(512).optional(), choices: z.array(z.object({ message: z.object({ content: z.string().nullable().optional(), reasoning_content: z.string().optional(), tool_calls: z.array(ToolCall).optional() }) })).min(1), usage: z.object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional() }).optional() });
+const Delta = z.object({ model: z.string().max(512).optional(), choices: z.array(z.object({ delta: z.object({ content: z.string().nullable().optional(), reasoning_content: z.string().nullable().optional(), tool_calls: z.array(z.object({ index: z.number().int().nonnegative(), id: z.string().optional(), type: z.literal('function').optional(), function: z.object({ name: z.string().optional(), arguments: z.string().optional() }).optional() })).optional() }) })), usage: z.object({ prompt_tokens: z.number().optional(), completion_tokens: z.number().optional() }).nullable().optional() });
 const Models = z.object({ data: z.array(z.object({ id: z.string(), aliases: z.array(z.string()).optional(), meta: z.object({ n_ctx: z.number().int().positive().optional() }).passthrough().optional() }).passthrough()) }).passthrough();
 const Props = z.object({ model_alias: z.string().optional(), default_generation_settings: z.object({ n_ctx: z.number().int().positive().optional(), params: z.object({ temperature: z.number().optional(), top_p: z.number().optional(), reasoning_format: z.string().optional(), chat_format: z.string().optional() }).passthrough().optional() }).passthrough().optional(), chat_template_caps: z.object({ supports_tools: z.boolean().optional(), supports_tool_calls: z.boolean().optional(), supports_reasoning_effort: z.boolean().optional() }).passthrough().optional() }).passthrough();
 
@@ -200,12 +200,13 @@ export class NativeLlmBackend {
         const message = parsed.choices[0]?.message;
         if (!message) throw new Error('llama.cpp returned no message');
         if (message.content) { onText?.(message.content); onEvent?.({ kind: 'text_delta', backend: 'llamacpp', text: message.content }); }
-        const reply: ModelReply = { content: message.content ?? '', ...(message.reasoning_content ? { reasoning: message.reasoning_content } : {}), toolCalls: message.tool_calls ?? [], ...(parsed.usage ? { usage: readUsage(parsed.usage) } : {}) };
+        const reply: ModelReply = { ...(parsed.model ? { reportedModel: parsed.model } : {}), content: message.content ?? '', ...(message.reasoning_content ? { reasoning: message.reasoning_content } : {}), toolCalls: message.tool_calls ?? [], ...(parsed.usage ? { usage: readUsage(parsed.usage) } : {}) };
         onEvent?.({ kind: 'completed', backend: 'llamacpp', output_chars: reply.content.length, tool_calls: reply.toolCalls.length, reasoning_chars: reply.reasoning?.length ?? 0, usage: reply.usage ?? null });
         return reply;
       }
       if (!response.body) throw new Error('llama.cpp returned no SSE stream');
       let content = '';
+      let reportedModel: string | undefined;
       let reasoning = '';
       let usage: ModelReply['usage'];
       let done = false;
@@ -214,6 +215,7 @@ export class NativeLlmBackend {
         if (data === '[DONE]') { done = true; break; }
         const raw: unknown = JSON.parse(data);
         const event = Delta.parse(raw);
+        if (event.model) reportedModel = event.model;
         if (event.usage) usage = readUsage(event.usage);
         for (const choice of event.choices) {
           content += choice.delta.content ?? '';
@@ -231,7 +233,7 @@ export class NativeLlmBackend {
       if (!done) throw new Error('llama.cpp SSE stream ended before [DONE]');
       const toolCalls = [...calls.entries()].sort(([a], [b]) => a - b).map(([, value]) => ToolCall.parse({ id: value.id, type: 'function', function: { name: value.name, arguments: value.arguments } }));
       onEvent?.({ kind: 'completed', backend: 'llamacpp', output_chars: content.length, tool_calls: toolCalls.length, reasoning_chars: reasoning.length, usage: usage ?? null });
-      return { content, ...(reasoning ? { reasoning } : {}), toolCalls, ...(usage ? { usage } : {}) };
+      return { content, ...(reportedModel ? { reportedModel } : {}), ...(reasoning ? { reasoning } : {}), toolCalls, ...(usage ? { usage } : {}) };
     } finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
   }
 }

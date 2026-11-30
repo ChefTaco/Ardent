@@ -3462,6 +3462,9 @@ export interface operations {
                         capabilities: {
                             /** @enum {number} */
                             artifact_transfer: 2;
+                            extensions?: {
+                                [key: string]: number;
+                            };
                         };
                         /** @description Tasks in each open execution recovery status */
                         recovery?: {

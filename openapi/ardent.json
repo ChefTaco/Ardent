@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Magnus Ardent API",
-    "version": "3.6.0"
+    "version": "3.7.0"
   },
   "servers": [
     {
@@ -5997,6 +5997,15 @@
                           "enum": [
                             2
                           ]
+                        },
+                        "extensions": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          }
                         }
                       },
                       "required": [

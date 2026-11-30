@@ -107,6 +107,19 @@ export type ArdentToolCall = {
 export type ArdentToolDenial = { deny: { code: string; message: string } };
 export type ArdentToolCancellation = { dispatched: boolean; effect: 'none' | 'unknown' };
 
+/** Public read-only request evidence. Content and credentials stay in the host. */
+export type ModelBoundary = {
+  requestId: string; step: number; repair: boolean; requestedModel: string; admittedPolicy?: string | null;
+} & ({
+  stage: 'prepared'; dispositions?: unknown; messages: readonly { role: string; sha256: string }[];
+  toolsSha256: string; inputTokens: number; maximum: number; tokenizer: string;
+  omittedTransactions: number; truncatedResults: number;
+} | {
+  stage: 'completed' | 'failed'; reportedModel: string | null;
+  promptTokens: number | null; completionTokens: number | null; toolCalls: number | null;
+});
+
+export type CognitiveStrategy = 'compare_sources' | 'verify_dates' | 'respect_requested_format';
 export type ArdentPromptInput = {
   prompt: string;
   memory: string;
@@ -156,6 +169,16 @@ export type ArdentHttpRoutes = {
  */
 export interface ArdentPlugin {
   name: string;
+  /** Version of the management capability advertised under this plugin name. */
+  capabilityVersion?: number;
+  /** Observe a committed direct task. Observer failure never changes its result. */
+  completedDirectTask?(ctx: ArdentPluginContext, task: Readonly<Task>): void;
+  /** Select a host-defined strategy for this direct task. Only admitted before context fitting. */
+  cognitiveContext?(ctx: ArdentTaskPluginContext): { revision: string; claim: string; assessment: string } | undefined;
+  cognitiveStrategy?(ctx: ArdentTaskPluginContext): { strategy: CognitiveStrategy; revision: string } | undefined;
+  /** Synchronous bookkeeping on the exact fitted request and its outcome. */
+  observesModel?(context: ArdentTaskPluginContext): boolean;
+  modelBoundary?(ctx: ArdentTaskPluginContext, event: ModelBoundary): void;
   registerTools?(ctx: ArdentPluginContext): void | Promise<void>;
   /** Management routes mounted under the plugin namespace, behind bearer authentication. */
   routes?(app: Hono, ctx: ArdentPluginContext): void;
@@ -235,7 +258,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function assertPlugin(plugin: unknown, source: string): asserts plugin is ArdentPlugin {
   if (!isRecord(plugin) || typeof plugin.name !== 'string' || !pluginName.test(plugin.name))
     throw new Error(`Plugin ${source} must export an object with a lowercase name`);
-  for (const hook of ['registerTools', 'routes', 'jobHandlers', 'jobOwnership', 'peerTool', 'taskTools', 'filterTool', 'teamEnvelope', 'admitTeamEnvelope', 'channelAdapter', 'httpRoutes', 'systemPrompt', 'allowMemory', 'observeToolResult', 'messageReceived', 'messagePersisted', 'transformOutbound', 'messageDelivered', 'beforeToolCall', 'afterToolCall', 'toolCallCancelled', 'beforeFinish', 'taskSettled', 'taskExecutor', 'inputImages', 'teamEvidence', 'teamCard', 'prepareGateway', 'start', 'drain', 'close'])
+  for (const hook of ['modelBoundary', 'cognitiveContext', 'cognitiveStrategy', 'registerTools', 'routes', 'jobHandlers', 'jobOwnership', 'peerTool', 'taskTools', 'filterTool', 'teamEnvelope', 'admitTeamEnvelope', 'channelAdapter', 'httpRoutes', 'systemPrompt', 'allowMemory', 'observeToolResult', 'messageReceived', 'messagePersisted', 'transformOutbound', 'messageDelivered', 'beforeToolCall', 'afterToolCall', 'toolCallCancelled', 'beforeFinish', 'taskSettled', 'taskExecutor', 'inputImages', 'teamEvidence', 'teamCard', 'prepareGateway', 'start', 'drain', 'close'])
     if (plugin[hook] !== undefined && typeof plugin[hook] !== 'function')
       throw new Error(`Plugin ${plugin.name} hook ${hook} must be a function`);
   if (plugin.cliCommands !== undefined) {

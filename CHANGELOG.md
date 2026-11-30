@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 3.7.0
+
+- Profile plugins can advertise versioned capabilities, observe fitted model request metadata and select a bounded direct-task cognitive strategy.
+
 ### Changed
 
 - `npm run verify` (and so CI) fails when a document names a version that is no longer current
