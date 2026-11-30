@@ -3465,6 +3465,8 @@ export interface operations {
                             extensions?: {
                                 [key: string]: number;
                             };
+                            /** @description Plugin capability versions whose cognitive hooks this runtime implements */
+                            cognitive_hooks?: number[];
                         };
                         /** @description Tasks in each open execution recovery status */
                         recovery?: {

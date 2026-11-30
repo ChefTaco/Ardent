@@ -28,6 +28,7 @@ only the *names* of the environment variables that hold them.
 | `integrations.magnus_control` | disabled | See [Magnus Control tools](#magnus-control-tools). |
 | `artifacts.max_bytes` | `2097152` (2 MiB) | Largest artifact a task may store, export to a peer or import, up to 64 MiB. See [Artifact transfer v2](missions-and-artifacts.md#artifact-transfer-v2-and-renditions). |
 | `plugins` | `[]` | See [Plugins](plugins.md#plugins). |
+| `plugins_config` | unset | Per-plugin settings keyed by plugin name. See [Plugin settings](plugins.md#plugin-settings). |
 | `api` | `127.0.0.1:9910`, `ARDENT_API_TOKEN` | Management listener and the env var holding its bearer token. A non-loopback host is refused; put a TLS proxy in front instead. |
 
 `ardent config schema` prints the full JSON Schema, and `ardent config

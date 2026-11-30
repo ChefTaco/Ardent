@@ -40,6 +40,9 @@ const MattermostChannel = z.object({ enabled: z.boolean().default(false), base_u
 const pluginSpecifier = z.string().min(1).max(500).refine(value =>
   /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[A-Za-z0-9._-]+)*$/.test(value) || value.startsWith('/') || value.startsWith('file://'),
 'Expected an npm package name, an absolute path, or a file:// URL');
+const PluginSettings = z.record(z.string().min(1).max(128), z.unknown()).refine(value => {
+  try { return Buffer.byteLength(JSON.stringify(value)) <= 65_536; } catch { return false; }
+}, 'Plugin settings must be JSON of at most 64 KiB');
 const magnusControlDefault = { enabled: false, base_url: '${ARDENT_MAGNUS_API_URL}', token_env: 'ARDENT_MAGNUS_READ_TOKEN' };
 const a2aRateLimitDefault = { enabled: true, ip_requests_per_minute: 600, ip_burst: 120, peer_requests_per_minute: 300, peer_burst: 60, max_concurrent_tasks_per_peer: 16, trusted_proxies: [] as string[] };
 const a2aDefault = { rate_limit: a2aRateLimitDefault, enabled: false, protocol_version: '1.0' as const, bindings: ['jsonrpc' as const, 'http-json' as const], public_url: '${ARDENT_A2A_PUBLIC_URL}', listen_host: '127.0.0.1', peers_file: 'peers.yaml', hermes_compat: false };
@@ -105,6 +108,13 @@ export const ConfigSchema = z.object({
     .default({ enabled: false, older_than_days: 90 }),
   /** Plugin modules loaded by the gateway (npm package names, absolute paths, or file:// URLs). */
   plugins: z.array(pluginSpecifier).max(32).default([]),
+  /**
+   * Per-plugin settings keyed by plugin name, handed to that plugin as `ctx.pluginConfig(name)`.
+   * Validated loosely (an object of JSON values, at most 64 KiB per plugin); the plugin validates
+   * its own fields. Settings never grant tools, scopes, approvals or policy.
+   */
+  plugins_config: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/, 'Expected a plugin name'), PluginSettings)
+    .refine(value => Object.keys(value).length <= 32, 'At most 32 plugin entries').optional(),
   api: z.object({ host: z.string().min(1).default('127.0.0.1'), port: z.number().int().min(1).max(65535).default(9910), token_env: z.string().regex(envName).default('ARDENT_API_TOKEN') }).strict().default({ host: '127.0.0.1', port: 9910, token_env: 'ARDENT_API_TOKEN' })
 }).strict();
 

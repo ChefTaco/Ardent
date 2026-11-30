@@ -6006,6 +6006,16 @@
                             "exclusiveMinimum": true,
                             "maximum": 9007199254740991
                           }
+                        },
+                        "cognitive_hooks": {
+                          "description": "Plugin capability versions whose cognitive hooks this runtime implements",
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          }
                         }
                       },
                       "required": [

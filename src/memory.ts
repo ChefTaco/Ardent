@@ -9,6 +9,27 @@ const Search = z.object({ results: z.array(z.object({ memory: Memory, score: z.n
 const Browse = z.object({ results: z.array(Memory), next_cursor: z.string().nullable() }).passthrough();
 const Session = z.object({ session_id: z.string(), owner_agent_id: z.string(), scope: z.enum(['private', 'shared']), workspace_id: z.string() }).passthrough();
 export type MemoryRecord = z.infer<typeof Memory>;
+/** A non-2xx HiveMem answer; the message keeps its historical `HiveMem HTTP <status>` form. */
+export class HiveMemHttpError extends Error {
+  constructor(readonly status: number) { super(`HiveMem HTTP ${status}`); this.name = 'HiveMemHttpError'; }
+}
+/** Memory kinds a development projection may ask for. `episodic` is the default and the fallback. */
+export type DevelopmentMemoryType = 'episodic' | 'self_knowledge' | 'developmental';
+export type DevelopmentRelationship = { type: 'supports' | 'contradicts' | 'supersedes' | 'derived_from'; target_memory_id: string };
+export type DevelopmentProjection = {
+  revision: string; content: string; taskId: string;
+  /** HiveMem memory type; servers without it get an `episodic` memory with `metadata.memory_kind`. */
+  type?: DevelopmentMemoryType;
+  /** 0-1, sent as the memory's confidence. */
+  confidence?: number;
+  /** `supersedes` becomes the memory's `supersedes` (at most one); the others are relationship edges. */
+  relationships?: readonly DevelopmentRelationship[];
+};
+const memoryId = z.string().regex(/^[A-Za-z0-9-]{1,128}$/);
+const DevelopmentInput = z.object({ revision: z.string().uuid(), taskId: z.string().uuid(), content: z.string().trim().min(1).max(5000),
+  type: z.enum(['episodic', 'self_knowledge', 'developmental']).optional(), confidence: z.number().min(0).max(1).optional(),
+  relationships: z.array(z.object({ type: z.enum(['supports', 'contradicts', 'supersedes', 'derived_from']), target_memory_id: memoryId }).strict()).max(16)
+    .refine(items => items.filter(item => item.type === 'supersedes').length <= 1, 'At most one supersedes relationship').optional() }).strict();
 
 export class HiveMemClient {
   readonly base: string;
@@ -36,7 +57,7 @@ export class HiveMemClient {
     try {
       if (signal?.aborted) controller.abort(signal.reason);
       const response = await fetch(new URL(path, this.base.endsWith('/') ? this.base : `${this.base}/`), { method, headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}`, ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'manual', signal: controller.signal });
-      if (!response.ok) throw new Error(`HiveMem HTTP ${response.status}`);
+      if (!response.ok) throw new HiveMemHttpError(response.status);
       if (response.status === 204) return null;
       return await response.json() as unknown;
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', cancel); }
@@ -76,16 +97,43 @@ export class HiveMemClient {
       (memory.workspace_id && memory.workspace_id !== this.workspaceId)) throw new Error('HiveMem acknowledged a mismatched owner or scope');
     return memory;
   }
-  /** Idempotent profile-private projection of a completed development episode. */
-  async projectDevelopment(input: { revision: string; content: string; taskId: string }, signal?: AbortSignal): Promise<MemoryRecord> {
-    const value = z.object({ revision: z.string().uuid(), taskId: z.string().uuid(), content: z.string().trim().min(1).max(5000) }).strict().parse(input);
-    const result = await this.#request('v1/memories', 'POST', { content: value.content, type: 'episodic', scope: 'private',
-      source: 'conversation', workspace_id: this.workspaceId, metadata: { source_revision: value.revision, ardent_task_id: value.taskId,
-        application: 'ardent-development' } }, signal, 'development-' + value.revision);
-    const memory = Memory.parse(result);
-    if (memory.agent_id !== this.agentId || memory.scope !== 'private' || memory.workspace_id !== this.workspaceId)
-      throw new Error('HiveMem acknowledged a mismatched development projection');
-    return memory;
+  /** Whether this server refused a typed development memory; later projections go straight to the fallback. */
+  #typedDevelopmentRefused = false;
+  /**
+   * Idempotent profile-private projection of a completed development episode. Without `type`,
+   * `confidence` or `relationships` the request is exactly the original episodic one. A typed
+   * projection that HiveMem rejects as invalid (400/422) is stored once more as `episodic` with
+   * `metadata.memory_kind`, under its own idempotency key.
+   */
+  async projectDevelopment(input: DevelopmentProjection, signal?: AbortSignal): Promise<MemoryRecord> {
+    const value = DevelopmentInput.parse(input);
+    const relationships = value.relationships ?? [];
+    const supersedes = relationships.find(item => item.type === 'supersedes')?.target_memory_id;
+    const edges = relationships.filter(item => item.type !== 'supersedes')
+      .map(item => ({ target_id: item.target_memory_id, type: item.type, metadata: { application: 'ardent-development' } }));
+    const metadata = { source_revision: value.revision, ardent_task_id: value.taskId, application: 'ardent-development' };
+    const typed = value.type !== undefined && value.type !== 'episodic';
+    const body = (type: DevelopmentMemoryType, extra: Record<string, unknown> = {}) => ({ content: value.content, type, scope: 'private',
+      source: 'conversation', workspace_id: this.workspaceId, metadata: { ...metadata, ...extra },
+      ...(value.confidence === undefined ? {} : { confidence: value.confidence }),
+      ...(edges.length ? { relationships: edges } : {}), ...(supersedes ? { supersedes } : {}) });
+    const send = async (payload: ReturnType<typeof body>, key: string): Promise<MemoryRecord> => {
+      const memory = Memory.parse(await this.#request('v1/memories', 'POST', payload, signal, key));
+      if (memory.agent_id !== this.agentId || memory.scope !== 'private' || memory.workspace_id !== this.workspaceId)
+        throw new Error('HiveMem acknowledged a mismatched development projection');
+      return memory;
+    };
+    const fallback = () => send(body('episodic', { memory_kind: value.type }), `development-${value.revision}-episodic`);
+    if (!typed) return send(body('episodic'), 'development-' + value.revision);
+    if (this.#typedDevelopmentRefused) return fallback();
+    try { return await send(body(value.type!), 'development-' + value.revision); }
+    catch (error: unknown) {
+      if (!(error instanceof HiveMemHttpError) || ![400, 422].includes(error.status)) throw error;
+      // Remember the refusal only when the episodic form succeeds, so it was the type that failed.
+      const memory = await fallback();
+      this.#typedDevelopmentRefused = true;
+      return memory;
+    }
   }
   async storeDirect(content: string, type: 'episodic' | 'semantic', taskId: string, sessionId?: string, signal?: AbortSignal): Promise<MemoryRecord> {
     if (!content.trim() || content.length > 5000) throw new Error('Memory content must be bounded');

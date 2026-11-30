@@ -190,3 +190,74 @@ and usage are nullable. Keep observer work to bookkeeping in the profile journal
 A plugin can implement `observesModel(ctx)` to bypass observation work when disabled.
 `completedDirectTask(ctx, task)` receives the final durable state of a completed direct task.
 Keep it synchronous. The runtime journals observer errors separately from the user's answer.
+
+### Capability version 2
+
+Profile status also lists the capability versions this runtime implements as
+`capabilities.cognitive_hooks` (currently `[1, 2]`). A plugin that sets `capabilityVersion: 2`
+gets the behaviour below; a plugin without it, or with version 1, keeps exactly the version 1
+behaviour, and a profile without cognitive plugins sends the same model requests and journals
+the same events as before.
+
+- **Codex backend.** For direct tasks on Codex, `cognitiveContext` and `cognitiveStrategy` are
+  admitted in the same order and with the same journal events as on llama.cpp, as untrusted text
+  before the objective in the Codex turn. `modelBoundary` gets `prepared` and
+  `completed`/`failed` events with `backend: 'codex'`; Codex fits its own context, so
+  `tokenizer` is `estimate`, `maximum` is 0 and token usage is null.
+- **Resumed tasks.** Nothing is inserted again: the recorded transcript (or resumed Codex
+  thread) already holds what the first attempt admitted. Version 2 observers see the policy
+  revision that attempt admitted (`admittedPolicy`, read from the journal) and `backend`.
+- **Authored strategies.** `cognitiveStrategy` may return
+  `{ strategy: 'authored', text, revision, screened: true, screenReceipt }`: text of at most
+  400 characters without control characters, which the plugin's own safety screen has passed,
+  and that screen's receipt ID. Ardent inserts it as untrusted context where a vocabulary
+  strategy would go and journals `cognitive_strategy_admitted` with the text, its SHA-256 and the
+  receipt. Anything else is journaled as `cognitive_strategy_denied` with a `reason`. Version 1
+  plugins cannot use authored text.
+- **`regulate(ctx, input)`** is asked before each model request (`before_model`) and with the
+  final candidate answer before the task finishes (`before_finish`). It may return
+  `{ action: 'none' }`, `{ action: 'reconsider', reason, note? }` (one extra pass),
+  `{ action: 'retrieve', reason, query }` (a private HiveMem lookup inserted as untrusted data;
+  at `before_finish` it also runs the extra pass), or `{ action: 'flag_uncertainty', reason, note }`
+  (returned to the caller as `RunResult.uncertainty` and journaled). Ardent enforces the bounds
+  from the journal, so a restart cannot reset them: at most one applied regulation per model
+  step, one extra pass per task, the extra pass only within `max_model_steps`, and the same
+  tools, grants and policy throughout. On Codex only `flag_uncertainty` and `before_model`
+  `retrieve` apply. Applied requests are journaled as `cognitive_regulation`, refused ones as
+  `cognitive_regulation_denied` with a reason (`invalid`, `unsupported_stage`,
+  `unsupported_backend`, `memory_unavailable`, `bound_exceeded`). A throw or a 5 s timeout is
+  journaled as `plugin_hook_failed` and ignored. Notes, queries and reasons are bounded text;
+  a request with any other field is invalid.
+- **`scheduledJobs(ctx)`** returns up to four `{ id, handler, every_minutes, input? }` interval
+  jobs (5 to 1440 minutes) that the gateway runs under the job ID `plugin.<name>.<id>`, with
+  or without `jobs/active.json`. The handler must be one of this plugin's own `jobHandlers` with
+  `effect: 'none'`. Each window gets the default ownership check, one attempt and no delivery,
+  and appears in the job status like any other job. A job ID that collides with one in
+  `jobs/active.json` makes the definitions invalid.
+
+### Typed development memories
+
+`HiveMemClient.projectDevelopment({ revision, taskId, content })` writes one private episodic
+memory, idempotent per revision. It also accepts `type` (`self_knowledge` or `developmental`),
+`confidence` (0 to 1) and up to 16 `relationships` of `{ type, target_memory_id }`:
+`supports`, `contradicts` and `derived_from` become HiveMem relationship edges, and one
+`supersedes` becomes the memory's `supersedes`. A HiveMem release without the new types
+answers 422; Ardent then stores the memory as `episodic` with `metadata.memory_kind` set to the
+requested type (under the idempotency key `development-<revision>-episodic`) and uses that
+form for the client's later typed projections.
+
+### Plugin settings
+
+`plugins_config.<plugin name>` in `config.yaml` holds settings for one plugin, for example:
+
+```yaml
+plugins_config:
+  self-model:
+    cadence_minutes: 360
+    sampling: { rate: 0.1 }
+```
+
+Ardent only checks that each entry is an object of JSON values of at most 64 KiB (at most 32
+entries); the plugin validates its own fields. A plugin reads its entry, as a frozen copy, with
+`ctx.pluginConfig(name)` (also available to plugin factories); a missing entry reads as `{}`.
+Settings are configuration only and never grant tools, scopes, approvals or policy.
