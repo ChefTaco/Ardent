@@ -135,6 +135,21 @@ describe('journal inspection', () => {
     expect(byName.future_work).toMatchObject({ kind: 'unclassified', unsupported: 1, problems: ['table is not classified by this Ardent version'] });
   });
 
+  it('classifies every Lucent 0.2 table, and a running study request keeps the profile busy', async () => {
+    const path = join(await scratch(), 'journal.sqlite');
+    const passiveTables = ['lucent_beliefs_v2', 'lucent_strategies_v1', 'lucent_screens_v1', 'lucent_reviews_v1', 'lucent_predictions_v1',
+      'lucent_outcomes_v1', 'lucent_discrepancies_v1', 'lucent_fidelity_v1', 'lucent_budget_v1'];
+    synthetic(path, passiveTables.map(name => `CREATE TABLE ${name} (id TEXT);`).join('\n') + `
+      CREATE TABLE lucent_study_requests_v1 (id TEXT PRIMARY KEY, status TEXT NOT NULL);
+      INSERT INTO lucent_study_requests_v1 VALUES ('a','queued'),('b','completed'),('c','interrupted'),('d','running');`);
+    const status = inspectJournalFile(path);
+    const byName = Object.fromEntries(status.tables.map(table => [table.name, table]));
+    for (const name of passiveTables) expect(byName[name]).toMatchObject({ kind: 'passive', unsupported: 0 });
+    expect(byName.lucent_study_requests_v1).toMatchObject({ kind: 'state', active: 1, unknown: 0, unsupported: 0 });
+    expect(status).toMatchObject({ idle: false, active: 1, unsupported: 0 });
+    expect(Object.keys(journalPolicy().optional_tables)).toEqual(expect.arrayContaining([...passiveTables, 'lucent_study_requests_v1']));
+  });
+
   it('treats schema drift and the closed admission fence as unsupported', async () => {
     const path = join(await scratch(), 'journal.sqlite');
     synthetic(path, `CREATE TABLE tasks (id TEXT PRIMARY KEY);

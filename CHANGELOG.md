@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.8.1
+
+### Fixed
+
+- The journal policy classifies the tables Lucent 0.2 adds (`lucent_beliefs_v2`, strategies, screens, reviews, predictions, outcomes, discrepancies, fidelity, budgets and study requests). Before this, a stopped profile with Lucent 0.2 reported those tables as unclassified, so backup and upgrade tools could not treat it as idle. A running study request counts as active work.
+
 ## 3.8.0
 
 Magnus must move its Ardent pin and regenerate its contract (the status
