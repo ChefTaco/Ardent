@@ -184,7 +184,7 @@ can select one of the host-defined verification, source comparison or formatting
 a revision ID. Ardent fits that guidance inside the regular input budget and journals admission.
 A preview cannot activate a strategy. The synchronous `modelBoundary` observer receives a
 prepared event with the final message digests, tool-schema digest, tokenizer method, budget and
-compaction counts. Compatible fitters include per-message source dispositions. The event identifies the strategy revision actually admitted for this task. Completion and failure share the same request ID. The backend-reported model
+compaction counts. Compatible fitters include per-message source dispositions. With Emberfold 0.7.0 or later, `attention` carries the fitter's `emberfold-attention-manifest/1`: for each source message the disposition, reason codes, removal rank and budget at decision time, the dropped and possibly neglected candidates, and replay references. It describes context selection, not model attention, and is computed only when a plugin observes the request. The event identifies the strategy revision actually admitted for this task. Completion and failure share the same request ID. The backend-reported model
 and usage are nullable. Keep observer work to bookkeeping in the profile journal.
 
 A plugin can implement `observesModel(ctx)` to bypass observation work when disabled.

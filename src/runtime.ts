@@ -21,7 +21,7 @@ import { classifyPending, interruptedAttempt, MAX_OPERATOR_RESULT_BYTES, reason,
 import { MAGNUS_OWNER_READ_TOOLS, MAGNUS_NODE_OWNER_READ_TOOLS } from './magnus-owner-reads.js';
 import { z } from 'zod';
 import { TeamEnvelope, TeamResult } from './team-contract.js';
-import { contextDispositions, fitModelMessages, type BudgetedContext } from './context.js';
+import { contextDispositions, contextManifest, fitModelMessages, fitObservedMessages, type ObservedContext } from './context.js';
 import { ContextCheckpoints, tokenEstimate } from './context-checkpoints.js';
 import { loadModelPolicy } from './model-policy.js';
 import { BackendEventSchema, type BackendEventSink } from './backend-events.js';
@@ -911,12 +911,12 @@ export class ArdentRuntime {
       const observe = (event: ModelBoundary) => this.#observe(task.id, taskContext, observers, event,
         { backend: 'llamacpp', ...(resumedPolicy !== null && event.admittedPolicy === null ? { admittedPolicy: resumedPolicy } : {}) });
       const cognitive = task.context === 'direct' && !preview && this.#plugins.some(plugin => plugin.regulate && pluginCapabilityVersion(plugin) >= 2);
-      const complete = async (step: number, repair: boolean, requestId: string, fit: BudgetedContext, original: typeof messages, toolSchemas: object[], run: () => Promise<ModelReply>) => {
+      const complete = async (step: number, repair: boolean, requestId: string, fit: ObservedContext, original: typeof messages, toolSchemas: object[], run: () => Promise<ModelReply>) => {
         if (!observers.length) return run();
         const base = { requestId, step, repair, admittedPolicy, requestedModel: resolveReference(llamaConfig.model, env) ?? '' };
         const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
         observe({ ...base, stage: 'prepared', messages: fit.messages.map(m => ({ role: m.role, sha256: digest(m) })),
-          dispositions: contextDispositions(original, fit.messages), toolsSha256: digest(toolSchemas), inputTokens: fit.inputTokens, maximum: fit.maxInputTokens, tokenizer: fit.tokenizer,
+          dispositions: contextDispositions(original, fit.messages), attention: contextManifest(fit), toolsSha256: digest(toolSchemas), inputTokens: fit.inputTokens, maximum: fit.maxInputTokens, tokenizer: fit.tokenizer,
           omittedTransactions: fit.omittedTransactions, truncatedResults: fit.truncatedResults });
         let result: ModelReply | undefined;
         try { result = await run(); return result; }
@@ -1060,7 +1060,7 @@ export class ArdentRuntime {
           if (retrieved) messages.push({ role: 'user', content: retrieved });
         }
         const originalMessages = messages.slice();
-        const fitted = await fitModelMessages(originalMessages, schemas, evidence.sourceIds, evidence.artifactIds,
+        const fitted = await fitObservedMessages(observers.length > 0, originalMessages, schemas, evidence.sourceIds, evidence.artifactIds,
           llamaInputBudget!, contextLimitChars, (candidate, tools) => backend.countInputTokens(candidate, tools, abort.signal, llamaRequest(step)));
         if (fitted.changed) {
           messages.splice(0, messages.length, ...fitted.messages);
