@@ -7,6 +7,9 @@ response gains `capabilities.cognitive_hooks`; the configuration schema gains `p
 
 ### Added
 
+- The `prepared` model-boundary event carries `attention`, Emberfold's attention manifest
+  (`emberfold-attention-manifest/1`), when a plugin observes the request. Emberfold moves to 0.7.0;
+  requests without an observer are fitted exactly as before.
 - Plugin capability version 2. `GET /api/v1/status` lists the implemented versions as
   `capabilities.cognitive_hooks` (`[1, 2]`). Plugins that declare `capabilityVersion: 2` get
   cognitive context, strategies and model-boundary events on the Codex backend, the admitted

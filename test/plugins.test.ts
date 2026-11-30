@@ -827,6 +827,9 @@ describe('cognitive hooks', () => {
       const dispositions = z.object({ version: z.string(), sources: z.array(z.object({ index: z.number(), role: z.string(), sha256: z.string(), disposition: z.string() }).passthrough()) }).passthrough().parse(prepared.dispositions);
       expect(dispositions.sources.map(source => [source.role, source.disposition])).toEqual([['system', expect.any(String)], ['user', expect.any(String)]]);
       expect(dispositions.sources.map(source => source.sha256)).toEqual(prepared.messages.map(message => message.sha256));
+      const attention = z.object({ version: z.literal('emberfold-attention-manifest/1'), limitations: z.array(z.string()).min(1),
+        sources: z.array(z.object({ sha256: z.string(), disposition: z.string(), reasons: z.array(z.string()).min(1) }).passthrough()) }).passthrough().parse(prepared.attention);
+      expect(attention.sources.map(source => source.sha256)).toEqual(prepared.messages.map(message => message.sha256));
       expect(prepared).not.toHaveProperty('backend');
       expect(runtime.store.get(task.id)?.state).toBe('failed');
     } finally { runtime.close(); }

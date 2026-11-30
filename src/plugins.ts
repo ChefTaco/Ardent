@@ -132,7 +132,9 @@ export type ModelBoundary = {
   /** Capability version 2: the backend serving the request. On `codex`, `tokenizer` is `estimate` and `maximum` is 0 (Codex fits its own context). */
   backend?: 'llamacpp' | 'codex';
 } & ({
-  stage: 'prepared'; dispositions?: unknown; messages: readonly { role: string; sha256: string }[];
+  stage: 'prepared'; dispositions?: unknown;
+  /** `emberfold-attention-manifest/1` when the installed fitter supports it: why each source message was kept, shortened or dropped. Context selection, not model attention. */
+  attention?: unknown; messages: readonly { role: string; sha256: string }[];
   toolsSha256: string; inputTokens: number; maximum: number; tokenizer: string;
   omittedTransactions: number; truncatedResults: number;
 } | {
