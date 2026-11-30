@@ -852,6 +852,7 @@ describe('headless management API', () => {
       const typedStatus = await client.status();
       expect(typedStatus.profile).toBe('assistant');
       expect(typedStatus.capabilities.artifact_transfer).toBe(2);
+      expect(typedStatus.capabilities.cognitive_hooks).toEqual([1, 2]);
       expect((await app.request('/health/live')).status).toBe(200);
       expect((await app.request('/health/ready')).status).toBe(503);
       expect((await app.request('/api/v1/config')).status).toBe(401);

@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+Planned as 3.8.0. Magnus must move its Ardent pin and regenerate its contract (the status
+response gains `capabilities.cognitive_hooks`; the configuration schema gains `plugins_config`).
+
+### Added
+
+- Plugin capability version 2. `GET /api/v1/status` lists the implemented versions as
+  `capabilities.cognitive_hooks` (`[1, 2]`). Plugins that declare `capabilityVersion: 2` get
+  cognitive context, strategies and model-boundary events on the Codex backend, the admitted
+  policy revision on resumed tasks, plugin-authored strategy text (at most 400 characters,
+  admitted only with `screened: true` and a screen receipt, inserted as untrusted context and
+  journaled), and the `regulate` hook: one bounded `reconsider`, `retrieve` or
+  `flag_uncertainty` request before a model request or before a direct task finishes, at most one
+  per model step and one extra pass per task, journaled as `cognitive_regulation` or
+  `cognitive_regulation_denied`. Flagged uncertainty is returned as `RunResult.uncertainty`.
+  Version 1 plugins behave exactly as before.
+- `scheduledJobs` for version 2 plugins: up to four bounded interval jobs (5 to 1440 minutes) on
+  the plugin's own read-only job handlers, run by the gateway as `plugin.<name>.<id>` with the
+  default ownership check, also on profiles without `jobs/active.json`.
+- `plugins_config.<plugin name>` in `config.yaml`: per-plugin settings (JSON, at most 64 KiB
+  each), read by the plugin with `ctx.pluginConfig(name)`.
+- `HiveMemClient.projectDevelopment` accepts `type` (`self_knowledge`, `developmental`),
+  `confidence` and `relationships` (`supports`, `contradicts`, `derived_from`, `supersedes`).
+  HiveMem releases without the new types get an `episodic` memory with `metadata.memory_kind`.
+  Without the new fields the request is unchanged.
+
+### Tests
+
+- A profile without cognitive plugins is pinned to its journal events and model requests, and
+  `cognitiveContext`, the `observesModel` gate, the `failed` boundary stage,
+  `cognitive_strategy_denied` and source dispositions are covered.
+
 ## 3.7.0
 
 - Profile plugins can advertise versioned capabilities, observe fitted model request metadata and select a bounded direct-task cognitive strategy.

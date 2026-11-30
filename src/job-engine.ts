@@ -146,6 +146,11 @@ export function validateJobDefinitions(raw: unknown, registry: JobRegistry, expe
 export class JobEngine {
   /** Where failed, unknown and retried job windows are logged; the gateway sets it. */
   logger: Logger = silentLogger;
+  /**
+   * Interval jobs plugins schedule for themselves (`pluginScheduledJobs`), run after the jobs in
+   * `jobs/active.json`. They need no definitions file; their ids may not collide with its jobs.
+   */
+  pluginJobs: readonly JobDefinition[] = [];
   #lastValidationError: string | null = null;
   #lastActive: { revision: number; sha256: string } | null = null;
   #busy = false;
@@ -177,13 +182,26 @@ export class JobEngine {
   }
   async load(): Promise<{ definitions: JobDefinitions; sha256: string; job_count: number }> {
     try {
-      const file = await readFile(join(this.profileDir, 'jobs', 'active.json'), 'utf8');
+      const file = await readFile(join(this.profileDir, 'jobs', 'active.json'), 'utf8').catch((error: unknown) => {
+        if (this.pluginJobs.length && error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (file === null) {
+        // Only plugin jobs: there is no released definition revision to report.
+        this.#lastActive = null;
+        this.#lastValidationError = null;
+        const definitions: JobDefinitions = { schema_version: 1, profile: this.profile, revision: 0, jobs: [...this.pluginJobs] };
+        return { definitions, sha256: sha256(''), job_count: 0 };
+      }
       const raw = JSON.parse(file) as unknown;
       const parsed = validateJobDefinitions(raw, this.registry, this.profile);
+      const collision = parsed.definitions.jobs.find(job => this.pluginJobs.some(item => item.id === job.id));
+      if (collision) throw new Error(`Job ${collision.id} collides with a plugin-scheduled job`);
       const fileSha256 = sha256(file);
       this.#lastActive = { revision: parsed.definitions.revision, sha256: fileSha256 };
       this.#lastValidationError = null;
-      return { ...parsed, sha256: fileSha256 };
+      const definitions = { ...parsed.definitions, jobs: [...parsed.definitions.jobs, ...this.pluginJobs] };
+      return { definitions, sha256: fileSha256, job_count: parsed.job_count };
     } catch (error) {
       this.#lastActive = null;
       // JSON parser diagnostics can quote configuration content, including secret references.

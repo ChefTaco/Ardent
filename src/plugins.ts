@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { Hono } from 'hono';
 import type { ArdentConfig } from './config.js';
-import type { JobEngine, JobRegistry, OwnershipCheck } from './job-engine.js';
+import type { JobDefinition, JobEngine, JobRegistry, OwnershipCheck } from './job-engine.js';
 import type { ArdentRuntime, TaskEvidence } from './runtime.js';
 import type { ResearchBrief } from './research.js';
 import type { SkillInfo } from './skills.js';
@@ -24,6 +24,11 @@ export type ArdentPluginContext = {
   /** The profile's shared tool registry. A tool's `contexts` decides which tasks may call it. */
   tools: ToolRegistry;
   defineTool: typeof defineTool;
+  /**
+   * This profile's `plugins_config.<name>` entry (a frozen copy), or an empty
+   * object. Configuration only: it never grants tools, scopes or approvals.
+   */
+  pluginConfig?(name: string): Readonly<Record<string, unknown>>;
 };
 
 /** Arguments passed to a plugin CLI command (`ardent <command> [words...] [--options]`). */
@@ -53,6 +58,8 @@ export type ArdentPluginFactoryContext = {
   config: ArdentConfig;
   profileDir: string;
   env: NodeJS.ProcessEnv;
+  /** This profile's `plugins_config.<name>` entry (a frozen copy), or an empty object. */
+  pluginConfig?(name: string): Readonly<Record<string, unknown>>;
 };
 export type ArdentPluginFactory = (context: ArdentPluginFactoryContext) =>
   ArdentPlugin | readonly ArdentPlugin[] | Promise<ArdentPlugin | readonly ArdentPlugin[]>;
@@ -107,9 +114,23 @@ export type ArdentToolCall = {
 export type ArdentToolDenial = { deny: { code: string; message: string } };
 export type ArdentToolCancellation = { dispatched: boolean; effect: 'none' | 'unknown' };
 
+/**
+ * Plugin capability versions this host implements, advertised by `GET /api/v1/status` as
+ * `capabilities.cognitive_hooks`. A plugin opts into version 2 behaviour (cognitive hooks on the
+ * Codex backend and on resumed tasks, `regulate`, authored strategies) with `capabilityVersion: 2`.
+ */
+export const SUPPORTED_CAPABILITY_VERSIONS: readonly number[] = Object.freeze([1, 2]);
+/** The capability version a plugin declared (1 when absent or invalid). */
+export function pluginCapabilityVersion(plugin: Pick<ArdentPlugin, 'capabilityVersion'>): number {
+  const version = plugin.capabilityVersion;
+  return typeof version === 'number' && Number.isSafeInteger(version) && version > 0 ? version : 1;
+}
+
 /** Public read-only request evidence. Content and credentials stay in the host. */
 export type ModelBoundary = {
   requestId: string; step: number; repair: boolean; requestedModel: string; admittedPolicy?: string | null;
+  /** Capability version 2: the backend serving the request. On `codex`, `tokenizer` is `estimate` and `maximum` is 0 (Codex fits its own context). */
+  backend?: 'llamacpp' | 'codex';
 } & ({
   stage: 'prepared'; dispositions?: unknown; messages: readonly { role: string; sha256: string }[];
   toolsSha256: string; inputTokens: number; maximum: number; tokenizer: string;
@@ -120,6 +141,55 @@ export type ModelBoundary = {
 });
 
 export type CognitiveStrategy = 'compare_sources' | 'verify_dates' | 'respect_requested_format';
+/** The longest plugin-authored strategy text the host admits. */
+export const MAX_AUTHORED_STRATEGY_CHARS = 400;
+/**
+ * Capability version 2: plugin-authored strategy text. The host admits it only when the plugin
+ * states it passed the plugin's safety screen (`screened: true`) and names that screen's receipt;
+ * it is inserted as untrusted context where a vocabulary strategy would be, and journaled.
+ */
+export type AuthoredCognitiveStrategy = { strategy: 'authored'; text: string; revision: string; screened: true; screenReceipt: string };
+export type CognitiveStrategyChoice = { strategy: CognitiveStrategy; revision: string } | AuthoredCognitiveStrategy;
+
+/** Capability version 2: where `regulate` is asked. */
+export type ArdentRegulationStage = 'before_model' | 'before_finish';
+export type ArdentRegulationAction = 'none' | 'reconsider' | 'retrieve' | 'flag_uncertainty';
+/** What a plugin sees when asked to regulate. The answer is present only at `before_finish`. */
+export type ArdentRegulationInput = {
+  stage: ArdentRegulationStage;
+  step: number;
+  backend: 'llamacpp' | 'codex';
+  /** The final candidate answer (first 64 KiB), at `before_finish` only. */
+  answer?: string;
+  admittedPolicy: string | null;
+  /** Regulations already applied to this task, from its journal. */
+  applied: readonly { stage: ArdentRegulationStage; step: number; action: Exclude<ArdentRegulationAction, 'none'> }[];
+  /** Whether a `reconsider` or `retrieve` extra pass could still run in this task. */
+  extraPassAvailable: boolean;
+};
+/**
+ * A bounded regulation request. The host enforces every bound: at most one applied regulation
+ * per model step, at most one extra pass (`reconsider`, or `retrieve` at `before_finish`) per
+ * task, and the same tools, grants and policy throughout. Anything else is denied and journaled.
+ */
+export type ArdentRegulation =
+  | { action: 'none' }
+  | { action: 'reconsider'; reason: string; note?: string }
+  | { action: 'retrieve'; reason: string; query: string }
+  | { action: 'flag_uncertainty'; reason: string; note: string };
+/** Uncertainty a plugin flagged for the caller (`RunResult.uncertainty`). */
+export type ArdentUncertaintyFlag = { plugin: string; note: string };
+
+/**
+ * Capability version 2: a bounded interval job a plugin schedules itself. Its handler must be one
+ * of this plugin's own `jobHandlers` with `effect: 'none'`. The host runs it under the job id
+ * `plugin.<plugin name>.<id>` with the default ownership check, one attempt per window, and no delivery.
+ */
+export type ArdentPluginScheduledJob = { id: string; handler: string; every_minutes: number; input?: unknown };
+/** Interval bounds for plugin-scheduled jobs, in minutes. */
+export const PLUGIN_JOB_MIN_MINUTES = 5;
+export const PLUGIN_JOB_MAX_MINUTES = 1440;
+export const MAX_PLUGIN_JOBS = 4;
 export type ArdentPromptInput = {
   prompt: string;
   memory: string;
@@ -175,10 +245,19 @@ export interface ArdentPlugin {
   completedDirectTask?(ctx: ArdentPluginContext, task: Readonly<Task>): void;
   /** Select a host-defined strategy for this direct task. Only admitted before context fitting. */
   cognitiveContext?(ctx: ArdentTaskPluginContext): { revision: string; claim: string; assessment: string } | undefined;
-  cognitiveStrategy?(ctx: ArdentTaskPluginContext): { strategy: CognitiveStrategy; revision: string } | undefined;
+  /** A vocabulary strategy, or (capability version 2) screened authored text. */
+  cognitiveStrategy?(ctx: ArdentTaskPluginContext): CognitiveStrategyChoice | undefined;
   /** Synchronous bookkeeping on the exact fitted request and its outcome. */
   observesModel?(context: ArdentTaskPluginContext): boolean;
   modelBoundary?(ctx: ArdentTaskPluginContext, event: ModelBoundary): void;
+  /**
+   * Capability version 2: ask for one bounded regulation before a model request or before a
+   * direct task finishes. It can never change tools, grants, approvals or policy. A throw or a
+   * 5 s timeout is journaled and ignored.
+   */
+  regulate?(ctx: ArdentTaskPluginContext, input: ArdentRegulationInput): ArdentRegulation | void | Promise<ArdentRegulation | void>;
+  /** Capability version 2: bounded interval jobs this plugin schedules from its own configuration (gateway only). */
+  scheduledJobs?(ctx: ArdentPluginContext): readonly ArdentPluginScheduledJob[];
   registerTools?(ctx: ArdentPluginContext): void | Promise<void>;
   /** Management routes mounted under the plugin namespace, behind bearer authentication. */
   routes?(app: Hono, ctx: ArdentPluginContext): void;
@@ -258,7 +337,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function assertPlugin(plugin: unknown, source: string): asserts plugin is ArdentPlugin {
   if (!isRecord(plugin) || typeof plugin.name !== 'string' || !pluginName.test(plugin.name))
     throw new Error(`Plugin ${source} must export an object with a lowercase name`);
-  for (const hook of ['modelBoundary', 'cognitiveContext', 'cognitiveStrategy', 'registerTools', 'routes', 'jobHandlers', 'jobOwnership', 'peerTool', 'taskTools', 'filterTool', 'teamEnvelope', 'admitTeamEnvelope', 'channelAdapter', 'httpRoutes', 'systemPrompt', 'allowMemory', 'observeToolResult', 'messageReceived', 'messagePersisted', 'transformOutbound', 'messageDelivered', 'beforeToolCall', 'afterToolCall', 'toolCallCancelled', 'beforeFinish', 'taskSettled', 'taskExecutor', 'inputImages', 'teamEvidence', 'teamCard', 'prepareGateway', 'start', 'drain', 'close'])
+  for (const hook of ['modelBoundary', 'regulate', 'scheduledJobs', 'cognitiveContext', 'cognitiveStrategy', 'registerTools', 'routes', 'jobHandlers', 'jobOwnership', 'peerTool', 'taskTools', 'filterTool', 'teamEnvelope', 'admitTeamEnvelope', 'channelAdapter', 'httpRoutes', 'systemPrompt', 'allowMemory', 'observeToolResult', 'messageReceived', 'messagePersisted', 'transformOutbound', 'messageDelivered', 'beforeToolCall', 'afterToolCall', 'toolCallCancelled', 'beforeFinish', 'taskSettled', 'taskExecutor', 'inputImages', 'teamEvidence', 'teamCard', 'prepareGateway', 'start', 'drain', 'close'])
     if (plugin[hook] !== undefined && typeof plugin[hook] !== 'function')
       throw new Error(`Plugin ${plugin.name} hook ${hook} must be a function`);
   if (plugin.cliCommands !== undefined) {
@@ -289,6 +368,12 @@ export function registeredPlugins(): readonly ArdentPlugin[] { return [...regist
 /** Remove programmatic registrations (tests and embedders). */
 export function clearRegisteredPlugins(): void { registered.length = 0; }
 
+/** A profile's `plugins_config.<name>` entry as a frozen copy (empty when absent). */
+export function pluginSettings(config: Pick<ArdentConfig, 'plugins_config'>, name: string): Readonly<Record<string, unknown>> {
+  const entry = config.plugins_config && Object.hasOwn(config.plugins_config, name) ? config.plugins_config[name] : undefined;
+  return frozenCopy(entry ?? {});
+}
+
 async function importSpecifier(specifier: string, profileDir: string): Promise<unknown> {
   if (specifier.startsWith('file://')) return import(specifier);
   if (isAbsolute(specifier)) return import(pathToFileURL(specifier).href);
@@ -315,7 +400,7 @@ export async function loadPlugins(config: ArdentConfig, profileDir: string, env:
     if (!isRecord(module)) throw new Error(`Plugin ${specifier} did not load as a module`);
     const exported: unknown = module.default ?? module.plugin;
     const configured: unknown = isPluginFactory(exported)
-      ? await exported({ config, profileDir, env }) : exported;
+      ? await exported({ config, profileDir, env, pluginConfig: name => pluginSettings(config, name) }) : exported;
     for (const item of Array.isArray(configured) ? configured : [configured]) {
       const plugin = validate(item, specifier);
       if (plugins.some(existing => existing.name === plugin.name)) throw new Error(`Duplicate plugin: ${plugin.name}`);
@@ -334,6 +419,7 @@ class ValidationContext implements ArdentPluginContext {
   readonly runtimeAvailable = false;
   readonly defineTool = defineTool;
   constructor(readonly config: ArdentConfig, readonly profileDir: string, readonly env: NodeJS.ProcessEnv) {}
+  pluginConfig(name: string): Readonly<Record<string, unknown>> { return pluginSettings(this.config, name); }
   get runtime(): ArdentRuntime { throw new Error('The Ardent runtime is unavailable during offline validation'); }
   get tools(): ToolRegistry { throw new Error('The tool registry is unavailable during offline validation'); }
 }
@@ -342,7 +428,8 @@ export function validationContext(config: ArdentConfig, profileDir: string, env:
 }
 
 export function pluginContext(runtime: ArdentRuntime, env: NodeJS.ProcessEnv): ArdentPluginContext {
-  return { runtimeAvailable: true, runtime, config: runtime.config, profileDir: runtime.profileDir, env, tools: runtime.tools, defineTool };
+  return { runtimeAvailable: true, runtime, config: runtime.config, profileDir: runtime.profileDir, env, tools: runtime.tools, defineTool,
+    pluginConfig: name => pluginSettings(runtime.config, name) };
 }
 
 /** A codec cannot change authenticated identity, constraints, resources, or core actions. */
@@ -388,6 +475,42 @@ export function pluginJobHandlers(plugins: readonly ArdentPlugin[], ctx: ArdentP
   return registry;
 }
 
+/**
+ * The interval jobs capability-version-2 plugins schedule for themselves, as job definitions.
+ * Each must name one of the plugin's own read-only (`effect: 'none'`) handlers; ids, counts and
+ * intervals are bounded. Any violation is an error, so a misconfigured plugin fails at startup.
+ */
+export function pluginScheduledJobs(plugins: readonly ArdentPlugin[], ctx: ArdentPluginContext): JobDefinition[] {
+  const jobs: JobDefinition[] = [];
+  const shape = z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/), handler: z.string().min(1).max(80),
+    every_minutes: z.number().int().min(PLUGIN_JOB_MIN_MINUTES).max(PLUGIN_JOB_MAX_MINUTES), input: z.unknown().optional() }).strict();
+  for (const plugin of plugins) {
+    if (!plugin.scheduledJobs) continue;
+    if (pluginCapabilityVersion(plugin) < 2) throw new Error(`Plugin ${plugin.name} scheduledJobs needs capabilityVersion 2`);
+    const raw: unknown = plugin.scheduledJobs(ctx);
+    if (!Array.isArray(raw) || raw.length > MAX_PLUGIN_JOBS) throw new Error(`Plugin ${plugin.name} scheduledJobs must return at most ${MAX_PLUGIN_JOBS} jobs`);
+    const own = plugin.jobHandlers?.(ctx) ?? {};
+    const seen = new Set<string>();
+    for (const item of raw) {
+      const parsed = shape.safeParse(item);
+      if (!parsed.success) throw new Error(`Plugin ${plugin.name} returned an invalid scheduled job`);
+      const job = parsed.data;
+      if (seen.has(job.id)) throw new Error(`Plugin ${plugin.name} scheduled job ${job.id} twice`);
+      seen.add(job.id);
+      const handler = Object.hasOwn(own, job.handler) ? own[job.handler] : undefined;
+      if (!handler) throw new Error(`Plugin ${plugin.name} scheduled job ${job.id} names a handler it does not provide`);
+      if (handler.effect !== 'none') throw new Error(`Plugin ${plugin.name} scheduled job ${job.id} must use a handler without external effects`);
+      handler.input.parse(job.input);
+      jobs.push({ id: `plugin.${plugin.name}.${job.id}`, owner: 'ardent', enabled: true, handler: job.handler,
+        // A fixed anchor keeps the definition stable across restarts; the first window is due at the first tick.
+        schedule: { kind: 'interval', every_minutes: job.every_minutes, anchor_at: '2026-01-01T00:00:00Z' },
+        ...(job.input === undefined ? {} : { input: job.input }),
+        delivery: { kind: 'none' }, policy: { max_attempts: 1, retry_backoff_seconds: 60 } });
+    }
+  }
+  return jobs;
+}
+
 export function pluginChannelAdapter(plugins: readonly ArdentPlugin[], ctx: ArdentPluginContext, channel: 'telegram' | 'mattermost', jobs?: JobEngine): ArdentChannelAdapter | undefined {
   const adapters = plugins.flatMap(plugin => {
     const adapter = plugin.channelAdapter?.(ctx, channel, jobs);
@@ -424,6 +547,51 @@ export function pluginTaskTools(plugins: readonly ArdentPlugin[], ctx: ArdentTas
   const registry = new ToolRegistry();
   for (const tool of tools.values()) if (plugins.every(plugin => plugin.filterTool?.(ctx, tool) !== false)) registry.register(tool);
   return registry;
+}
+
+const regulationReason = z.string().trim().min(1).max(200);
+const regulationText = (max: number) => z.string().trim().min(1).max(max).refine(value => !/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(value), 'Control characters are not allowed');
+const RegulationSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('none') }).strict(),
+  z.object({ action: z.literal('reconsider'), reason: regulationReason, note: regulationText(400).optional() }).strict(),
+  z.object({ action: z.literal('retrieve'), reason: regulationReason, query: regulationText(300) }).strict(),
+  z.object({ action: z.literal('flag_uncertainty'), reason: regulationReason, note: regulationText(400) }).strict()
+]);
+export type AppliedRegulation = Exclude<ArdentRegulation, { action: 'none' }>;
+/**
+ * Ask each capability-version-2 plugin with `regulate`, in registration order, for one bounded
+ * regulation. The first admissible request wins. A throw or timeout is reported through
+ * `failed`; a malformed request, or one `admissible` refuses (returning a reason), through `denied`.
+ */
+export async function pluginRegulation(plugins: readonly ArdentPlugin[], ctx: ArdentTaskPluginContext, input: ArdentRegulationInput,
+  sinks: { failed(plugin: string): void; denied(plugin: string, reason: string): void },
+  admissible: (regulation: AppliedRegulation) => string | undefined): Promise<{ plugin: string; regulation: AppliedRegulation } | undefined> {
+  for (const plugin of plugins) {
+    const hook = plugin.regulate;
+    if (!hook || pluginCapabilityVersion(plugin) < 2) continue;
+    let output: unknown;
+    try { output = await bounded(() => hook.call(plugin, ctx, frozenCopy(input))); }
+    catch { sinks.failed(plugin.name); continue; }
+    if (output === undefined) continue;
+    const parsed = RegulationSchema.safeParse(output);
+    if (!parsed.success) { sinks.denied(plugin.name, 'invalid'); continue; }
+    const data = parsed.data;
+    if (data.action === 'none') continue;
+    const regulation: AppliedRegulation = data.action === 'reconsider'
+      ? { action: 'reconsider', reason: data.reason, ...(data.note === undefined ? {} : { note: data.note }) } : data;
+    const refused = admissible(regulation);
+    if (refused) { sinks.denied(plugin.name, refused); continue; }
+    return { plugin: plugin.name, regulation };
+  }
+  return undefined;
+}
+
+/** Validate a capability-version-2 authored strategy; undefined when it may not be admitted. */
+export function authoredStrategy(choice: unknown): AuthoredCognitiveStrategy | undefined {
+  const parsed = z.object({ strategy: z.literal('authored'), text: regulationText(MAX_AUTHORED_STRATEGY_CHARS),
+    revision: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/u), screened: z.literal(true),
+    screenReceipt: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/u) }).strict().safeParse(choice);
+  return parsed.success ? parsed.data : undefined;
 }
 
 /** The longest a lifecycle hook may run before it counts as failed. */

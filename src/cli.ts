@@ -29,7 +29,7 @@ import { BUILTIN_JOB_VALIDATION_REGISTRY, builtinJobHandlers } from './job-news-
 import { acquireGatewayLock, createLockFile } from './gateway-lock.js';
 import { ContextCheckpoints } from './context-checkpoints.js';
 import { loadModelPolicy } from './model-policy.js';
-import { loadPlugins, pluginContext, pluginChannelAdapter, pluginJobHandlers, validationContext, type ArdentPlugin } from './plugins.js';
+import { loadPlugins, pluginContext, pluginChannelAdapter, pluginJobHandlers, pluginScheduledJobs, validationContext, type ArdentPlugin } from './plugins.js';
 
 import { ARDENT_VERSION } from './version.js';
 import { acceptRuntime } from './acceptance.js';
@@ -489,8 +489,10 @@ async function main(): Promise<void> {
         const ctx = pluginContext(runtime, env);
         const jobRegistry = pluginJobHandlers(plugins, ctx, builtinJobHandlers(runtime, env));
         const ownership = composeOwnershipChecks(plugins.flatMap((plugin: ArdentPlugin) => plugin.jobOwnership ? [plugin.jobOwnership(ctx)] : []));
-        const jobEngine = hasJobs ? new JobEngine(runtime.store.db, dir, loaded.config.profile, jobRegistry, ownership) : undefined;
+        const pluginJobs = pluginScheduledJobs(plugins, ctx);
+        const jobEngine = hasJobs || pluginJobs.length ? new JobEngine(runtime.store.db, dir, loaded.config.profile, jobRegistry, ownership) : undefined;
         if (jobEngine) jobEngine.logger = runtime.logger;
+        if (jobEngine) jobEngine.pluginJobs = pluginJobs;
         if (jobEngine) await jobEngine.load();
         if (jobEngine) await jobEngine.recoverAfterRestart();
         // The API reloads rotated credentials from the same file the gateway started from.
