@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.8.2
+
+### Added
+
+- `providers.llamacpp.thinking`: `false` sends `chat_template_kwargs.enable_thinking=false` on completions and token counts, for chat templates (such as Qwen) that reason by default. `reasoning_effort` cannot turn that reasoning off. Unset or `true` sends the same request as before.
+
 ## 3.8.1
 
 ### Fixed

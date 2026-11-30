@@ -37,6 +37,30 @@ describe('llama.cpp wire handling', () => {
     supportsReasoning = false;
     await expect(new LlamaCppBackend(config, {}).complete([{ role: 'user', content: 'Ready?' }], [], AbortSignal.timeout(2000), false)).rejects.toThrow('not advertised');
   });
+  it('sends enable_thinking=false only when thinking is configured off, on completions and token counts', async () => {
+    const bodies: { url: string | undefined; body: Record<string, unknown> }[] = [];
+    const server = createServer(async (request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      bodies.push({ url: request.url, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : {} });
+      if (request.url?.endsWith('/input_tokens')) { response.end(JSON.stringify({ input_tokens: 12 })); return; }
+      response.end(JSON.stringify({ choices: [{ message: { content: 'READY' } }] }));
+    });
+    servers.push(server);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('No fixture address');
+    const base: ArdentConfig['providers']['llamacpp'] = { base_url: `http://127.0.0.1:${address.port}`, model: 'fixture', api_key_env: 'NO_SUCH_TEST_KEY', request_timeout_seconds: 2 };
+    for (const [config, expected] of [[{ ...base, thinking: false }, { enable_thinking: false }], [base, undefined], [{ ...base, thinking: true }, undefined]] as const) {
+      bodies.length = 0;
+      const backend = new LlamaCppBackend(config, {});
+      await backend.complete([{ role: 'user', content: 'Ready?' }], [], AbortSignal.timeout(2000), false);
+      await backend.countInputTokens([{ role: 'user', content: 'Ready?' }], [], AbortSignal.timeout(2000));
+      expect(bodies.length).toBe(2);
+      for (const { body } of bodies) expect(body.chat_template_kwargs).toEqual(expected);
+    }
+  });
   it('assembles fragmented UTF-8 and two interleaved tool calls, and reports malformed, rate, context, timeout, and abort errors', async () => {
     let mode = 'fragmented';
     let rateAttempts = 0;
