@@ -17,7 +17,9 @@ function safeUrl(value: string): boolean {
   } catch { return false; }
 }
 const urlReference = z.string().min(1).max(2048).refine(value => /^\$\{[A-Z][A-Z0-9_]*\}$/.test(value) || safeUrl(value), 'Expected an HTTP(S) URL without embedded credentials or an environment reference');
-const provider = z.object({ base_url: urlReference, model: z.string().min(1).max(200), api_key_env: z.string().regex(envName), request_timeout_seconds: z.number().int().min(1).max(600), context_window_tokens: z.number().int().min(2048).max(2_000_000).optional(), max_output_tokens: z.number().int().min(256).max(32768).optional(), reasoning_effort: z.enum(['none', 'low', 'medium', 'xhigh']).optional() }).strict();
+const provider = z.object({ base_url: urlReference, model: z.string().min(1).max(200), api_key_env: z.string().regex(envName), request_timeout_seconds: z.number().int().min(1).max(600), context_window_tokens: z.number().int().min(2048).max(2_000_000).optional(), max_output_tokens: z.number().int().min(256).max(32768).optional(), reasoning_effort: z.enum(['none', 'low', 'medium', 'xhigh']).optional(),
+  /** false sends llama.cpp `chat_template_kwargs.enable_thinking=false`, for templates (such as Qwen) that think by default. */
+  thinking: z.boolean().optional() }).strict();
 
 /** The host's IANA timezone, or UTC when it cannot be determined. */
 export function systemTimezone(): string {

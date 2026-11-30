@@ -95,6 +95,10 @@ export class NativeLlmBackend {
     this.#discovery ??= this.#discover();
     return this.#discovery;
   }
+  /** Chat-template arguments: only `thinking: false` adds any, so other configurations send the same request as before. */
+  #templateKwargs(): { chat_template_kwargs?: { enable_thinking: false } } {
+    return this.config.thinking === false ? { chat_template_kwargs: { enable_thinking: false } } : {};
+  }
   async countInputTokens(messages: ChatMessage[], tools: object[], signal: AbortSignal, options?: LlamaRequestOptions): Promise<number | null> {
     const base = resolveReference(this.config.base_url, this.env);
     const model = resolveReference(this.config.model, this.env);
@@ -102,7 +106,7 @@ export class NativeLlmBackend {
     const token = this.env[this.config.api_key_env];
     const endpoint = llamaEndpoint(base, 'chat/completions/input_tokens');
     const headers = mergeRequestHeaders({ 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, options?.requestHeaders);
-    const body = JSON.stringify({ model, messages, tools });
+    const body = JSON.stringify({ model, messages, tools, ...this.#templateKwargs() });
     try {
       // Counting has no effect, so a transient failure is repeated before the estimator takes over.
       return await retryWithPolicy('llamacpp', async () => {
@@ -177,7 +181,7 @@ export class NativeLlmBackend {
       if (tools.length && capabilities?.supportsTools === false) throw new Error('llama.cpp chat template does not support tools');
       onEvent?.({ kind: 'started', backend: 'llamacpp' });
       const headers = mergeRequestHeaders({ 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, options?.requestHeaders);
-      const body = JSON.stringify({ model, messages, tools, stream, max_tokens: this.config.max_output_tokens ?? 4096, ...(this.config.reasoning_effort ? { reasoning_effort: this.config.reasoning_effort } : {}), ...(stream ? { stream_options: { include_usage: true } } : {}) });
+      const body = JSON.stringify({ model, messages, tools, stream, max_tokens: this.config.max_output_tokens ?? 4096, ...(this.config.reasoning_effort ? { reasoning_effort: this.config.reasoning_effort } : {}), ...this.#templateKwargs(), ...(stream ? { stream_options: { include_usage: true } } : {}) });
       // The request timeout bounds every attempt and wait together, so it is a deadline too.
       const deadlineMs = Math.min(startedMs + this.config.request_timeout_seconds * 1000, options?.deadlineMs ?? Number.POSITIVE_INFINITY);
       // A stop on a retryable failure keeps the message (`llama.cpp HTTP 429`) and adds why it stopped.
