@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.7.0
+
 - Profile plugins can advertise versioned capabilities, observe fitted model request metadata and select a bounded direct-task cognitive strategy.
 
 ### Changed
