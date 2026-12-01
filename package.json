@@ -77,7 +77,7 @@
     "scan:secrets": "bash scripts/scan-secrets.sh",
     "check:private": "bash scripts/check-private-data.sh",
     "check:doc-versions": "node scripts/check-doc-versions.mjs",
-    "privacy:test": "node --test scripts/test-privacy-policy.mjs scripts/test-publish-environment.mjs scripts/test-publish-package.mjs scripts/test-client-version.mjs",
+    "privacy:test": "node --test scripts/test-privacy-policy.mjs scripts/test-publish-environment.mjs scripts/test-publish-package.mjs scripts/test-client-version.mjs && bash scripts/privacy-fail-closed.test.sh",
     "hooks:install": "git config core.hooksPath .githooks",
     "verify": "npm run privacy:test && npm run scan:secrets && npm run check:private && npm run version:check && npm run check:doc-versions && npm run protocol:check && npm run typecheck && npm run lint && npm test && npm run build && npm run client:build && npm run openapi:check && npm run pack:check",
     "client:build": "npm run build --workspace @hivemagnus/ardent-client",
