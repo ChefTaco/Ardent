@@ -25,6 +25,7 @@ jobs:
       - run: bash scripts/check-private-data.sh
       # The release-workflow tests need the YAML dependency and run in verify after npm ci.
       - run: node --test scripts/test-privacy-policy.mjs scripts/test-publish-environment.mjs
+      - run: bash scripts/privacy-fail-closed.test.sh
 
   verify:
     name: Verify (Node ${{ matrix.node-version }})
