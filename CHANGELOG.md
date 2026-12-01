@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The profile template (`ardent init`, and New Agent in Magnus) lists `providers.llamacpp.thinking: false` as a commented option, so the setting can be found where a profile is edited.
+
 ## 3.8.3
 
 ### Fixed
