@@ -28,6 +28,9 @@ providers:
     # Set only when the endpoint cannot report its real context window.
     # context_window_tokens: 32768
     # max_output_tokens: 4096
+    # A chat template that reasons by default (such as Qwen) answers far faster with reasoning
+    # off; extensions that make many short model calls, such as Lucent studies, benefit most.
+    # thinking: false
   codex:
     command: codex
     model: ${ARDENT_CODEX_MODEL}
