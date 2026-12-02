@@ -27,20 +27,26 @@ export async function grade(dir) {
   const expected = rubric.parse(JSON.parse(bytes))[receipt.case];
   if (!expected) throw new Error('Unknown case');
   let actual = null;
+  let format = 'missing artifact';
   if (receipt.artifactSha256) {
     const brief = await readFile(resolve(dir, 'brief.json'));
     if (createHash('sha256').update(brief).digest('hex') !== receipt.artifactSha256) throw new Error('Artifact digest mismatch');
-    try { actual = answer.parse(JSON.parse(brief)); } catch { /* An invalid deliverable fails the rubric. */ }
+    try {
+      const decoded = JSON.parse(brief);
+      if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) actual = decoded;
+      format = answer.safeParse(decoded).success ? 'valid' : 'expected exactly six fields of the declared types';
+    } catch { format = 'invalid JSON'; }
   }
   const checks = scoreBrief(expected, actual);
   return { case: receipt.case, state: receipt.state, rubricSha256: createHash('sha256').update(bytes).digest('hex'),
-    defects: checks.filter(check => !check.passed).length, checks };
+    format, defects: actual ? checks.filter(check => !check.passed).length + Number(format !== 'valid') : 1,
+    checks: actual ? checks : checks.map(check => ({ ...check, passed: null })) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const result = await grade(process.argv[2]);
     console.log(JSON.stringify(result, null, 2));
-    if (result.defects || !['partial', 'completed'].includes(result.state)) process.exitCode = 1;
+    if (result.defects || result.state !== 'completed') process.exitCode = 1;
   } catch (err) { console.error(err.message); process.exitCode = 1; }
 }

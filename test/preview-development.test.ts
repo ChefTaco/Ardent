@@ -89,7 +89,7 @@ describe('preview tasks', () => {
 
   it('enforces evaluation ceilings before inference and isolates the model from tools and existing sessions', async () => {
     const { runtime, requests } = await setup();
-    const budget = { input_tokens: 4000, output_tokens: 48, seconds: 5 };
+    const budget = { fixed_sampling:true as const, input_tokens: 4000, output_tokens: 48, seconds: 5 };
     const input = { prompt: 'Read this synthetic note.', overrides: { evaluation: budget, skills_enabled: [] } };
     expect(() => runtime.acceptPreview({ ...input, session_id: '00000000-0000-4000-8000-000000000001' })).toThrow(/fresh/);
     const start = Date.now();
@@ -100,7 +100,7 @@ describe('preview tasks', () => {
     expect(runtime.store.get(task.id)?.state).toBe('completed');
     expect(requests).toHaveLength(1);
     expect(requests[0]?.tools ?? []).toEqual([]);
-    expect(requests[0]).toMatchObject({ max_tokens: 48 });
+    expect(requests[0]).toMatchObject({ max_tokens: 48, temperature:0,top_p:1,seed:0,chat_template_kwargs:{enable_thinking:false} });
     const over = runtime.acceptPreview({ prompt: 'A long synthetic sentence. '.repeat(300), overrides: { evaluation: { ...budget, input_tokens: 256 } } });
     await expect(runtime.run(over.id)).rejects.toThrow("EVALUATION_INPUT_BUDGET_EXCEEDED");
     expect(runtime.store.get(over.id)?.error).toContain('EVALUATION_INPUT_BUDGET_EXCEEDED');

@@ -349,7 +349,7 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   app.get('/api/v1/status', c => { const tasks = runtime.store.taskCounts(); return c.json({ version: ARDENT_VERSION, profile: runtime.config.profile, backend: runtime.config.execution.backend,
     tasks: tasks.total, task_states: tasks.by_state,
     channels: { mattermost: { catchup: runtime.store.catchup.status('mattermost') } }, jobs: { last_tick_error: runtime.store.jobTickError() },
-    capabilities: { artifact_transfer: 2, ...(runtime.config.execution.backend === 'llamacpp' ? { task_variation: 1, evaluation: 1 } : {}), extensions: Object.fromEntries(runtime.plugins.filter(p => Number.isSafeInteger(p.capabilityVersion) && p.capabilityVersion! > 0).map(p => [p.name, p.capabilityVersion])), cognitive_hooks: [...SUPPORTED_CAPABILITY_VERSIONS] }, recovery: runtime.store.executionState.counts() }); });
+    capabilities: { artifact_transfer: 2, ...(runtime.config.execution.backend === 'llamacpp' ? { task_variation: 1, evaluation: 2 } : {}), extensions: Object.fromEntries(runtime.plugins.filter(p => Number.isSafeInteger(p.capabilityVersion) && p.capabilityVersion! > 0).map(p => [p.name, p.capabilityVersion])), cognitive_hooks: [...SUPPORTED_CAPABILITY_VERSIONS] }, recovery: runtime.store.executionState.counts() }); });
   app.get('/api/v1/jobs/definitions/status', async c => {
     if (!jobEngine) throw dependencyUnavailable('Job engine is unavailable');
     const status = await jobEngine.status();

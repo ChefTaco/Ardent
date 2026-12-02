@@ -2079,6 +2079,8 @@ export interface operations {
                             input_tokens: number;
                             output_tokens: number;
                             seconds: number;
+                            /** @enum {boolean} */
+                            fixed_sampling?: true;
                         };
                         soul?: string;
                         identity?: string;
@@ -2679,6 +2681,11 @@ export interface operations {
                             source: "caller" | "a2a" | "minted" | "continuation";
                             created_ms: number;
                         }[];
+                        project_search?: {
+                            project_id: string;
+                            limit: number;
+                            returned_ids: string[];
+                        };
                         mission_sources?: {
                             call_id: string;
                             title: string;
@@ -2695,6 +2702,7 @@ export interface operations {
                             persona_sha256?: string;
                             retries?: number;
                             repair?: boolean;
+                            reported_model?: string;
                             requested_model?: string;
                             request_sources?: {
                                 total: number;

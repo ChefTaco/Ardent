@@ -13,7 +13,7 @@ export const PreviewOverrides = z.object({
   /** A single text response with explicit ceilings, fresh context, and no tools or memory. */
   evaluation: z.object({
     input_tokens: z.number().int().min(256).max(64000), output_tokens: z.number().int().min(16).max(4096),
-    seconds: z.number().int().min(1).max(300)
+    seconds: z.number().int().min(1).max(300), fixed_sampling: z.literal(true).optional()
   }).strict().optional(),
   soul: z.string().min(1).max(128 * 1024).optional(),
   identity: z.string().min(1).max(128 * 1024).optional(),

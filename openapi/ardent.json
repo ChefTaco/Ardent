@@ -2243,6 +2243,12 @@
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 300
+                          },
+                          "fixed_sampling": {
+                            "type": "boolean",
+                            "enum": [
+                              true
+                            ]
                           }
                         },
                         "required": [
@@ -3947,6 +3953,33 @@
                         ]
                       }
                     },
+                    "project_search": {
+                      "type": "object",
+                      "properties": {
+                        "project_id": {
+                          "type": "string",
+                          "maxLength": 64
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "returned_ids": {
+                          "maxItems": 5,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 256
+                          }
+                        }
+                      },
+                      "required": [
+                        "project_id",
+                        "limit",
+                        "returned_ids"
+                      ]
+                    },
                     "mission_sources": {
                       "maxItems": 64,
                       "type": "array",
@@ -4015,6 +4048,9 @@
                           },
                           "repair": {
                             "type": "boolean"
+                          },
+                          "reported_model": {
+                            "type": "string"
                           },
                           "requested_model": {
                             "type": "string"

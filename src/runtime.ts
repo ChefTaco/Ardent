@@ -713,7 +713,7 @@ export class ArdentRuntime {
       // Model requests stop retrying at the task deadline, and each retry is journaled.
       // Every request carries a new x-request-id, a child span of the task trace and the execution context.
       const llamaRequest = (step: number | null, headers: Record<string, string> = propagation.headers()): LlamaRequestOptions => ({ deadlineMs: task.deadline_ms,
-        requestHeaders: headers, onRetry: retry => this.store.append(task.id, 'model_retry', { step, ...retry }) });
+        requestHeaders: headers, singleInference: Boolean(preview?.evaluation), fixedSampling: Boolean(preview?.evaluation?.fixed_sampling), onRetry: retry => this.store.append(task.id, 'model_retry', { step, ...retry }) });
       /** Journal `model_started` for one completion with its attempt reference and request id. */
       const startModel = (step: number, extra: Record<string, unknown> = {}) => {
         const modelAttempt = propagation.modelAttempt(step, this.#nextModelAttempt(task.id, step));
@@ -954,7 +954,7 @@ export class ArdentRuntime {
               tokenizer: repairInput.tokenizer });
             const repairAttempt = startModel(step, { repair: true, requested_model: resolveReference(llamaConfig.model, env), request_sources: requestSources(repairInput) });
             const repaired = await complete(step, true, repairAttempt.request_id, repairInput, repairMessages, [], () => backend.complete(repairInput.messages, [], abort.signal, false, undefined, undefined, llamaRequest(step, repairAttempt.headers)));
-            this.store.append(task.id, 'model_repair_result', { usage: repaired.usage ?? null, tool_calls: repaired.toolCalls.length, content_chars: repaired.content.length });
+            this.store.append(task.id, 'model_repair_result', { ...(repaired.reportedModel ? { reported_model:repaired.reportedModel } : {}), usage: repaired.usage ?? null, tool_calls: repaired.toolCalls.length, content_chars: repaired.content.length });
             if (repaired.toolCalls.length) throw new Error('Research repair attempted an unexpected tool call');
             answer = repaired.content;
             this.store.append(task.id, 'model_final_candidate', { backend: 'llamacpp-repair', text: answer.slice(0, 64_000) });
@@ -1084,7 +1084,7 @@ export class ArdentRuntime {
         // The reply and the transcript that includes it are one boundary: a restart reuses this reply.
         const assistant: ChatMessage = reply.toolCalls.length ? { role: 'assistant', content: reply.content || null, tool_calls: reply.toolCalls } : { role: 'assistant', content: reply.content };
         this.store.db.transaction(() => {
-          this.store.append(task.id, 'model_result', { step, tool_calls: reply.toolCalls.map(call => call.function.name),
+          this.store.append(task.id, 'model_result', { step, ...(reply.reportedModel ? { reported_model:reply.reportedModel } : {}), tool_calls: reply.toolCalls.map(call => call.function.name),
             calls: reply.toolCalls.map(call => {
               let args: unknown;
               try { args = JSON.parse(call.function.arguments) as unknown; } catch { args = null; }
@@ -1605,9 +1605,11 @@ export class ArdentRuntime {
       const client = new HiveMemClient(this.config.memory, env);
       await client.capabilities();
       const own = this.#plugins.every(plugin => plugin.allowMemory?.(ctx, 'private') !== false) ? await client.search(task.prompt, 'private', 5) : [];
-      const shared = projectId && this.#plugins.every(plugin => plugin.allowMemory?.(ctx, 'shared', projectId) !== false) ? await client.search(task.prompt, 'shared', 5, undefined, projectId) : [];
+      const sharedAllowed = projectId && this.#plugins.every(plugin => plugin.allowMemory?.(ctx, 'shared', projectId) !== false);
+      const shared = sharedAllowed ? await client.search(task.prompt, 'shared', 5, undefined, projectId) : [];
       this.store.append(task.id, 'memory_context', { status: 'ok', scope: projectId ? 'private+shared' : 'private', count: own.length + shared.length,
-        ...(projectId ? { project_id: projectId } : {}) });
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(sharedAllowed ? { project_search: { project_id:projectId, limit:5, returned_ids:shared.map(item=>item.id) } } : {}) });
       return { text: [...own, ...shared].map(item => `[memory:${item.id}] ${item.content.slice(0, 1200)}`).join('\n') };
     } catch (error: unknown) {
       this.store.append(task.id, 'memory_context', { status: 'degraded', reason: error instanceof Error ? error.message : 'HiveMem unavailable' });

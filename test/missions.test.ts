@@ -253,7 +253,10 @@ describe('mission execution', () => {
     const hivemem = await listen(createServer((request, response) => {
       response.setHeader('Content-Type', 'application/json');
       if (request.url === '/v1/capabilities') { response.end(JSON.stringify({ retrieval: 'lexical', storage: 'sqlite' })); return; }
-      void body(request).then(text => { searches.push(JSON.parse(text)); response.end(JSON.stringify({ results: [] })); });
+      void body(request).then(text => { const query = JSON.parse(text) as {scope:string};
+        searches.push(query);
+        response.end(JSON.stringify({ results: [{memory: { id:query.scope+'-fixture', agent_id:'assistant', scope:query.scope, workspace_id:'ws-1',
+          metadata:{project_id:'p1'}, content:'Synthetic memory text' }}] })); });
     }));
     const model = await llama([{ text: 'Noted.' }]);
     const { runtime, app, headers } = await setup(model.url, loaded => {
@@ -265,6 +268,10 @@ describe('mission execution', () => {
       const { task_id: taskId } = await submitted.json() as { task_id: string };
       await waitDone(runtime, taskId);
       expect(searches).toMatchObject([{ scope: 'private', agent_filter: 'assistant' }, { scope: 'shared', filters: { project_id: 'p1' } }]);
+      const history = await (await app.request('/api/v1/tasks/'+taskId+'/lineage',{headers})).json();
+      expect(history).toMatchObject({project_search:{project_id:'p1',returned_ids:['shared-fixture'],limit:5}});
+      expect(JSON.stringify(history)).not.toContain('private-fixture');
+      expect(JSON.stringify(history)).not.toContain('Synthetic memory text');
       expect(model.requests[0]!.tools ?? []).toEqual([]);
       expect(runtime.store.events(taskId).some(event => event.kind === 'memory_stored')).toBe(false);
     } finally { runtime.close(); }
