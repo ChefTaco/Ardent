@@ -10,6 +10,11 @@ const PREVIEW_EVENT = 'preview';
 export const PreviewOverrides = z.object({
   /** Render a text-only variation of a settled task in a fresh context. */
   variation_of: z.string().guid().optional(),
+  /** A single text response with explicit ceilings, fresh context, and no tools or memory. */
+  evaluation: z.object({
+    input_tokens: z.number().int().min(256).max(64000), output_tokens: z.number().int().min(16).max(4096),
+    seconds: z.number().int().min(1).max(300)
+  }).strict().optional(),
   soul: z.string().min(1).max(128 * 1024).optional(),
   identity: z.string().min(1).max(128 * 1024).optional(),
   skills_enabled: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/)).max(100).optional(),

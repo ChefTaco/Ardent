@@ -269,13 +269,13 @@ export class ArdentRuntime {
     if (this.#draining) throw notAcceptingWork('Gateway is draining and cannot accept new work');
     void this.artifactManifests.sweepExpired().catch(() => { /* A later sweep retries. */ });
     const parentId = input.overrides.variation_of;
-    if (parentId && (input.session_id || this.config.execution.backend !== 'llamacpp'))
-      throw invalidRequest('A variation needs a fresh llama.cpp preview without a session');
+    if ((parentId || input.overrides.evaluation) && (input.session_id || this.config.execution.backend !== 'llamacpp'))
+      throw invalidRequest('A comparison needs a fresh llama.cpp preview without a session');
     const variation = parentId ? prepareVariation(this.store, this.instanceRef, parentId, input.prompt) : undefined;
     const acceptedExecution = variation ? { ...execution, context: variation.parentExecution } : execution;
     return acceptPreview(request => this.store.accept({ caller, context: 'preview', prompt: variation?.prompt ?? request.prompt,
       ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}), ...(request.sessionId ? { sessionId: request.sessionId } : {}),
-      backend: this.config.execution.backend, deadlineMs: Date.now() + this.config.execution.deadline_seconds * 1000,
+      backend: this.config.execution.backend, deadlineMs: Date.now() + Math.min(this.config.execution.deadline_seconds, input.overrides.evaluation?.seconds ?? Infinity) * 1000,
       content: request.content, onAccepted: request.onAccepted, execution: this.#execution(acceptedExecution) }), this.store, input);
   }
   /**
@@ -610,7 +610,7 @@ export class ArdentRuntime {
     const taskContext: ArdentTaskPluginContext = { ...pluginContext(this, env), task,
       baseTools: baseTools.list(task.context), ...(taskEnvelope ? { envelope: taskEnvelope } : {}),
       ...(recordedExecution ? { execution: recordedExecution.context } : {}) };
-    return { preview, skills, taskContext, taskTools: preview?.variation_of ? new ToolRegistry() : pluginTaskTools(this.#plugins, taskContext) };
+    return { preview, skills, taskContext, taskTools: preview?.variation_of || preview?.evaluation ? new ToolRegistry() : pluginTaskTools(this.#plugins, taskContext) };
   }
   /** Hold a resuming task as `unknown` with a recovery status an operator can act on. Never returns. */
   #hold(task: Task, status: 'awaiting_decision' | 'unsupported', why: RecoveryReason, attempt: number, reconcilable: (call: ToolInvocation) => boolean = () => false): never {
@@ -696,7 +696,7 @@ export class ArdentRuntime {
         })();
       }
       this.store.append(task.id, 'skills_selected', { skills: skills.filter(item => item.enabled).map(item => ({ name: item.name, hash: item.hash })) });
-      const memory = preview?.variation_of ? { text: '' } : await this.#memoryContext(task, env, taskContext);
+      const memory = preview?.variation_of || preview?.evaluation ? { text: '' } : await this.#memoryContext(task, env, taskContext);
       let system = await this.#systemPrompt(task, memory.text, skills, taskTools, preview);
       for (const plugin of this.#plugins) if (plugin.systemPrompt) {
         system = await plugin.systemPrompt(taskContext, { prompt: system, memory: memory.text, skills, tools: taskTools });
@@ -707,7 +707,8 @@ export class ArdentRuntime {
       const policyLlama = modelPolicy?.policy.primary.llamacpp.mode === 'policy'
         ? { ...this.config.providers.llamacpp, model: modelPolicy.policy.primary.llamacpp.model }
         : this.config.providers.llamacpp;
-      const llamaConfig = preview?.model ? { ...policyLlama, model: preview.model } : policyLlama;
+      const llamaConfig = { ...policyLlama, ...(preview?.model ? { model: preview.model } : {}),
+        ...(preview?.evaluation ? { max_output_tokens: Math.min(policyLlama.max_output_tokens ?? 4096, preview.evaluation.output_tokens) } : {}) };
       const llamaBackend = task.backend === 'llamacpp' ? new LlamaCppBackend(llamaConfig, env) : null;
       // Model requests stop retrying at the task deadline, and each retry is journaled.
       // Every request carries a new x-request-id, a child span of the task trace and the execution context.
@@ -1075,9 +1076,11 @@ export class ArdentRuntime {
         }
         this.store.append(task.id, 'model_input_budget', { step, input_tokens: fitted.inputTokens,
           max_input_tokens: fitted.maxInputTokens, tokenizer: fitted.tokenizer });
+        if (preview?.evaluation && (fitted.inputTokens > preview.evaluation.input_tokens || fitted.changed))
+          throw new Error('EVALUATION_INPUT_BUDGET_EXCEEDED');
         const modelAttempt = startModel(step, { requested_model: resolveReference(llamaConfig.model, env), request_sources: requestSources(fitted) });
         const reply = await complete(step, false, modelAttempt.request_id, fitted, originalMessages, schemas, () => backend.complete(messages, schemas, abort.signal, true, chunk => onText?.(chunk, step), onBackendEvent, llamaRequest(step, modelAttempt.headers)));
-        if (preview?.variation_of && reply.toolCalls.length) throw new Error('A comparison variation cannot dispatch tools');
+        if ((preview?.variation_of || preview?.evaluation) && reply.toolCalls.length) throw new Error('A comparison variation cannot dispatch tools');
         // The reply and the transcript that includes it are one boundary: a restart reuses this reply.
         const assistant: ChatMessage = reply.toolCalls.length ? { role: 'assistant', content: reply.content || null, tool_calls: reply.toolCalls } : { role: 'assistant', content: reply.content };
         this.store.db.transaction(() => {

@@ -87,6 +87,26 @@ describe('preview tasks', () => {
     expect(() => runtime.acceptPreview({ prompt: 'Change this', overrides: { variation_of: queued.id } })).toThrow(/settled/);
   });
 
+  it('enforces evaluation ceilings before inference and isolates the model from tools and existing sessions', async () => {
+    const { runtime, requests } = await setup();
+    const budget = { input_tokens: 4000, output_tokens: 48, seconds: 5 };
+    const input = { prompt: 'Read this synthetic note.', overrides: { evaluation: budget, skills_enabled: [] } };
+    expect(() => runtime.acceptPreview({ ...input, session_id: '00000000-0000-4000-8000-000000000001' })).toThrow(/fresh/);
+    const start = Date.now();
+    const task = runtime.acceptPreview(input);
+    expect(task.deadline_ms).toBeLessThanOrEqual(Date.now() + 5000);
+    expect(task.deadline_ms).toBeGreaterThanOrEqual(start + 5000);
+    await runtime.run(task.id);
+    expect(runtime.store.get(task.id)?.state).toBe('completed');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.tools ?? []).toEqual([]);
+    expect(requests[0]).toMatchObject({ max_tokens: 48 });
+    const over = runtime.acceptPreview({ prompt: 'A long synthetic sentence. '.repeat(300), overrides: { evaluation: { ...budget, input_tokens: 256 } } });
+    await expect(runtime.run(over.id)).rejects.toThrow("EVALUATION_INPUT_BUDGET_EXCEEDED");
+    expect(runtime.store.get(over.id)?.error).toContain('EVALUATION_INPUT_BUDGET_EXCEEDED');
+    expect(requests).toHaveLength(1);
+  });
+
   it('apply overrides for one task without side effects', async () => {
     const hivemem: string[] = [];
     const memoryUrl = await listen(createServer((request, response) => {

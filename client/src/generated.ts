@@ -2075,6 +2075,11 @@ export interface operations {
                     overrides?: {
                         /** Format: uuid */
                         variation_of?: string;
+                        evaluation?: {
+                            input_tokens: number;
+                            output_tokens: number;
+                            seconds: number;
+                        };
                         soul?: string;
                         identity?: string;
                         skills_enabled?: string[];
@@ -3478,6 +3483,8 @@ export interface operations {
                             artifact_transfer: 2;
                             /** @enum {number} */
                             task_variation?: 1;
+                            /** @enum {number} */
+                            evaluation?: 1;
                             extensions?: {
                                 [key: string]: number;
                             };

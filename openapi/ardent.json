@@ -2226,6 +2226,32 @@
                         "format": "uuid",
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
                       },
+                      "evaluation": {
+                        "type": "object",
+                        "properties": {
+                          "input_tokens": {
+                            "type": "integer",
+                            "minimum": 256,
+                            "maximum": 64000
+                          },
+                          "output_tokens": {
+                            "type": "integer",
+                            "minimum": 16,
+                            "maximum": 4096
+                          },
+                          "seconds": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 300
+                          }
+                        },
+                        "required": [
+                          "input_tokens",
+                          "output_tokens",
+                          "seconds"
+                        ],
+                        "additionalProperties": false
+                      },
                       "soul": {
                         "type": "string",
                         "minLength": 1,
@@ -6066,6 +6092,12 @@
                           ]
                         },
                         "task_variation": {
+                          "type": "number",
+                          "enum": [
+                            1
+                          ]
+                        },
+                        "evaluation": {
                           "type": "number",
                           "enum": [
                             1
