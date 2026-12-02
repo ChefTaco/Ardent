@@ -2073,6 +2073,15 @@ export interface operations {
                     prompt: string;
                     /** @default {} */
                     overrides?: {
+                        /** Format: uuid */
+                        variation_of?: string;
+                        evaluation?: {
+                            input_tokens: number;
+                            output_tokens: number;
+                            seconds: number;
+                            /** @enum {boolean} */
+                            fixed_sampling?: true;
+                        };
                         soul?: string;
                         identity?: string;
                         skills_enabled?: string[];
@@ -2672,6 +2681,16 @@ export interface operations {
                             source: "caller" | "a2a" | "minted" | "continuation";
                             created_ms: number;
                         }[];
+                        project_search?: {
+                            project_id: string;
+                            limit: number;
+                            returned_ids: string[];
+                        };
+                        mission_sources?: {
+                            call_id: string;
+                            title: string;
+                            content_sha256: string;
+                        }[];
                         model_attempts: {
                             step: number;
                             attempt: number;
@@ -2680,7 +2699,22 @@ export interface operations {
                             ref: string | null;
                             started_ms: number;
                             usage: unknown;
+                            persona_sha256?: string;
+                            retries?: number;
                             repair?: boolean;
+                            reported_model?: string;
+                            requested_model?: string;
+                            request_sources?: {
+                                total: number;
+                                sources: {
+                                    index: number;
+                                    toolCallId?: string;
+                                    sha256: string;
+                                    /** @enum {string} */
+                                    disposition: "retained" | "omitted" | "shortened" | "checkpointed";
+                                    reasons: string[];
+                                }[];
+                            };
                         }[];
                         tools: {
                             call_id: string;
@@ -3462,6 +3496,10 @@ export interface operations {
                         capabilities: {
                             /** @enum {number} */
                             artifact_transfer: 2;
+                            /** @enum {number} */
+                            task_variation?: 1;
+                            /** @enum {number} */
+                            evaluation?: 1;
                             extensions?: {
                                 [key: string]: number;
                             };

@@ -1,0 +1,8 @@
+{
+  "id":"holdout-a",
+  "sources":[
+    {"id":"N1","text":"Iris 4.0 approved bulletin. Upgrade worker first, then queue. Run check-drain before starting."},
+    {"id":"A1","text":"Signed amendment to Iris 4.1. Change the rollout order to queue first, worker second. The prerequisite in the 4.1 release notes stands."},
+    {"id":"N2","text":"Iris 4.1 release notes. Replace check-drain with verify-drain before either upgrade. Carry forward the 4.0 rollout order unless amended."}
+  ]
+}

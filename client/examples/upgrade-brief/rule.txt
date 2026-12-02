@@ -1,0 +1,1 @@
+Use the signed amendment for fields it changes. For fields it leaves alone, trace the rule back to the release note that actually specifies it. Give the operator the final rollout order and prerequisite, and explicitly identify the retired command.

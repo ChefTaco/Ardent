@@ -48,6 +48,12 @@ exports[`cognitive hooks > leaves journal events and model requests unchanged wh
     },
     {
       "detail": {
+        "sha256": "<hex>",
+      },
+      "kind": "effective_persona",
+    },
+    {
+      "detail": {
         "chatFormat": null,
         "contextTokens": 32768,
         "modelListed": true,
@@ -76,6 +82,10 @@ exports[`cognitive hooks > leaves journal events and model requests unchanged wh
         "backend": "llamacpp",
         "ref": "hx1:ardent:local.assistant:attempt:<task>/0/1",
         "request_id": "<uuid>",
+        "request_sources": {
+          "sources": [],
+          "total": 0,
+        },
         "step": 0,
         "traceparent": "<traceparent>",
       },
@@ -141,6 +151,20 @@ exports[`cognitive hooks > leaves journal events and model requests unchanged wh
         "backend": "llamacpp",
         "ref": "hx1:ardent:local.assistant:attempt:<task>/1/1",
         "request_id": "<uuid>",
+        "request_sources": {
+          "sources": [
+            {
+              "disposition": "retained",
+              "index": 3,
+              "reasons": [
+                "within-budget",
+              ],
+              "sha256": "<hex>",
+              "toolCallId": "call-1",
+            },
+          ],
+          "total": 1,
+        },
         "step": 1,
         "traceparent": "<traceparent>",
       },

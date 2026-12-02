@@ -22,6 +22,8 @@ generated from Ardent's OpenAPI document.
 npm install @hivemagnus/ardent-client
 ```
 
+[Build a cited upgrade brief](https://github.com/ChefTaco/Ardent/tree/main/client/examples/upgrade-brief) with an editable rule, a typed artifact tool and an independent scoring rubric.
+
 ## Quick start
 
 ```ts

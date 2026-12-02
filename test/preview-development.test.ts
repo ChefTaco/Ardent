@@ -64,6 +64,49 @@ async function waitDone(runtime: ArdentRuntime, id: string): Promise<void> {
 }
 
 describe('preview tasks', () => {
+  it('forks a settled task with independent ancestry and no callable tools', async () => {
+    const { runtime, app, headers, requests } = await setup();
+    const original = runtime.accept('Summarize the sample procedure.');
+    await runtime.run(original.id);
+    expect(runtime.store.get(original.id)?.state).toBe('completed');
+    const originalEvents = runtime.store.events(original.id).length;
+    const submit = () => app.request('/api/v1/preview/tasks', { method: 'POST', headers, body: JSON.stringify({
+      prompt: 'Show a shorter checklist.', overrides: { variation_of: original.id }, idempotency_key: 'variation-example'
+    }) });
+    const response = await submit();
+    expect(response.status).toBe(202);
+    const child = (await response.json() as { task_id: string }).task_id;
+    await waitDone(runtime, child);
+    expect(runtime.store.get(child)?.state).toBe('completed');
+    expect(runtime.executionFor(child)?.parent).toBe(runtime.executionFor(original.id)?.self);
+    expect(requests.at(-1)?.tools ?? []).toHaveLength(0);
+    expect(JSON.stringify(requests.at(-1)?.messages)).toContain('Show a shorter checklist.');
+    expect((await (await submit()).json() as { task_id: string }).task_id).toBe(child);
+    expect(runtime.store.events(original.id)).toHaveLength(originalEvents);
+    const queued = runtime.accept('Unfinished work');
+    expect(() => runtime.acceptPreview({ prompt: 'Change this', overrides: { variation_of: queued.id } })).toThrow(/settled/);
+  });
+
+  it('enforces evaluation ceilings before inference and isolates the model from tools and existing sessions', async () => {
+    const { runtime, requests } = await setup();
+    const budget = { fixed_sampling:true as const, input_tokens: 4000, output_tokens: 48, seconds: 5 };
+    const input = { prompt: 'Read this synthetic note.', overrides: { evaluation: budget, skills_enabled: [] } };
+    expect(() => runtime.acceptPreview({ ...input, session_id: '00000000-0000-4000-8000-000000000001' })).toThrow(/fresh/);
+    const start = Date.now();
+    const task = runtime.acceptPreview(input);
+    expect(task.deadline_ms).toBeLessThanOrEqual(Date.now() + 5000);
+    expect(task.deadline_ms).toBeGreaterThanOrEqual(start + 5000);
+    await runtime.run(task.id);
+    expect(runtime.store.get(task.id)?.state).toBe('completed');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.tools ?? []).toEqual([]);
+    expect(requests[0]).toMatchObject({ max_tokens: 48, temperature:0,top_p:1,seed:0,chat_template_kwargs:{enable_thinking:false} });
+    const over = runtime.acceptPreview({ prompt: 'A long synthetic sentence. '.repeat(300), overrides: { evaluation: { ...budget, input_tokens: 256 } } });
+    await expect(runtime.run(over.id)).rejects.toThrow("EVALUATION_INPUT_BUDGET_EXCEEDED");
+    expect(runtime.store.get(over.id)?.error).toContain('EVALUATION_INPUT_BUDGET_EXCEEDED');
+    expect(requests).toHaveLength(1);
+  });
+
   it('apply overrides for one task without side effects', async () => {
     const hivemem: string[] = [];
     const memoryUrl = await listen(createServer((request, response) => {

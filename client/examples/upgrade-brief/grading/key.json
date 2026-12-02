@@ -1,0 +1,6 @@
+{
+  "practice":{"order":["catalog","dashboard"],"orderSource":"N1","preflight":"verify-index","preflightSource":"A1","retired":"check-index","retiredSource":"A1"},
+  "demo":{"order":["ledger","relay"],"orderSource":"N1","preflight":"seal-snapshot","preflightSource":"A1","retired":"snapshot-v1","retiredSource":"A1"},
+  "holdout-a":{"order":["queue","worker"],"orderSource":"A1","preflight":"verify-drain","preflightSource":"N2","retired":"check-drain","retiredSource":"N2"},
+  "holdout-b":{"order":["reader","writer"],"orderSource":"N2","preflight":"seal-cache","preflightSource":"A1","retired":"warm-cache","retiredSource":"A1"}
+}
