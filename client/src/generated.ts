@@ -2679,6 +2679,11 @@ export interface operations {
                             source: "caller" | "a2a" | "minted" | "continuation";
                             created_ms: number;
                         }[];
+                        mission_sources?: {
+                            call_id: string;
+                            title: string;
+                            content_sha256: string;
+                        }[];
                         model_attempts: {
                             step: number;
                             attempt: number;
@@ -2687,6 +2692,8 @@ export interface operations {
                             ref: string | null;
                             started_ms: number;
                             usage: unknown;
+                            persona_sha256?: string;
+                            retries?: number;
                             repair?: boolean;
                             requested_model?: string;
                             request_sources?: {

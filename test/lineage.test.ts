@@ -207,6 +207,7 @@ describe('execution ancestry', () => {
       expect(lineage).toEqual(lineageBefore);
       expect(lineage.model_attempts.map(item => ({ step: item.step, attempt: item.attempt, ref: item.ref, request_id: item.request_id }))).toEqual(
         model.requests.map((request, step) => ({ step, attempt: 1, ref: `hx1:ardent:node-a.assistant:attempt:${id}/${step}/1`, request_id: request.headers['x-request-id'] })));
+      expect(lineage.model_attempts[0]).toMatchObject({ persona_sha256: expect.stringMatching(/^[0-9a-f]{64}$/), retries: 0 });
       expect(lineage.tools).toEqual([{ call_id: 'call-1-0', name: 'artifact_write', effect: 'artifact-write', state: 'succeeded' }]);
       const provenance = { root: studio.root, task: taskRef, step: `hx1:ardent:node-a.assistant:step:${id}/0` };
       expect(lineage.artifacts).toMatchObject([{ name: 'map.md', source: 'manifest', schema_version: '1.1', execution: provenance }]);

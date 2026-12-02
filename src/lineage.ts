@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { missionRecord } from './missions.js';
 import { RequestSources } from './context.js';
 import { ExecutionContextSchema, ExecutionSource, localTaskId, type TaskExecution } from './execution.js';
 import type { TaskEvent, TaskStore } from './store.js';
@@ -18,9 +20,10 @@ export const TaskLineageSchema = z.object({
   children: z.array(Related),
   /** Local tasks that continue this one after an operator recovery decision. */
   continuations: z.array(Related),
+  mission_sources: z.array(z.object({ call_id: z.string(), title: z.string(), content_sha256: z.string() })).max(64).optional(),
   model_attempts: z.array(z.object({ step: z.number().int(), attempt: z.number().int(), backend: z.string().nullable(),
     request_id: z.string().nullable(), ref: z.string().nullable(), started_ms: z.number().int(), usage: z.unknown().nullable(),
-    repair: z.boolean().optional(), requested_model: z.string().optional(), request_sources: RequestSources.optional() })),
+    persona_sha256: z.string().optional(), retries: z.number().int().nonnegative().optional(), repair: z.boolean().optional(), requested_model: z.string().optional(), request_sources: RequestSources.optional() })),
   tools: z.array(z.object({ call_id: z.string(), name: z.string(), effect: z.string().nullable(), state: ToolLineageState })),
   artifacts: z.array(z.object({ sha256: z.string(), name: z.string(), mime: z.string().nullable(), size: z.number().int().nullable(),
     artifact_id: z.string().nullable(), source: z.enum(['manifest', 'artifact_registered', 'research_artifacts']), created_ms: z.number().int(),
@@ -71,15 +74,21 @@ export function taskLineage(store: TaskStore, instance: string, taskId: string):
   const tools = new Map<string, TaskLineage['tools'][number]>();
   const artifacts = new Map<string, TaskLineage['artifacts'][number]>();
   let open: TaskLineage['model_attempts'][number] | undefined;
+  let personaSha256: string | undefined;
   const ordinals = new Map<number, number>();
   for (const event of allEvents(store, taskId)) {
     const detail = record.safeParse(event.detail).data ?? {};
-    if (event.kind === 'model_started') {
+    if (event.kind === 'effective_persona' && typeof detail.sha256 === 'string') {
+      personaSha256 = detail.sha256;
+    } else if (event.kind === 'model_retry' && open && open.retries !== undefined) {
+      open.retries++;
+    } else if (event.kind === 'model_started') {
       const step = integer(detail.step) ?? 0;
       const ordinal = (ordinals.get(step) ?? 0) + 1;
       ordinals.set(step, ordinal);
       open = { step, attempt: integer(detail.attempt) ?? ordinal, backend: text(detail.backend), request_id: text(detail.request_id),
         ref: text(detail.ref), started_ms: event.created_ms, usage: null, ...(detail.repair === true ? { repair: true } : {}) };
+      if (personaSha256) { open.persona_sha256 = personaSha256; open.retries = 0; }
       const sources = RequestSources.safeParse(detail.request_sources);
       if (sources.success) open.request_sources = sources.data;
       if (typeof detail.requested_model === 'string') open.requested_model = detail.requested_model;
@@ -124,7 +133,10 @@ export function taskLineage(store: TaskStore, instance: string, taskId: string):
         ...(manifest?.rendition?.of_sha256 ? { rendition_of: manifest.rendition.of_sha256 } : {}) });
     }
   }
+  const mission = missionRecord(store,taskId);
   return {
+    ...(mission ? { mission_sources: mission.context_items.map((s,i) => ({ call_id: 'context-item-'+(i+1), title:s.title,
+      content_sha256:createHash('sha256').update(s.text).digest('hex') })) } : {}),
     task_id: taskId,
     ...(execution ? { execution: execution.context, source: execution.source, traceparent: execution.traceparent } : {}),
     ...(parentRef ? { parent: { ref: parentRef, ...(parentLocal && store.get(parentLocal) ? { local_task_id: parentLocal } : {}) } } : {}),

@@ -48,6 +48,12 @@ exports[`cognitive hooks > leaves journal events and model requests unchanged wh
     },
     {
       "detail": {
+        "sha256": "<hex>",
+      },
+      "kind": "effective_persona",
+    },
+    {
+      "detail": {
         "chatFormat": null,
         "contextTokens": 32768,
         "modelListed": true,

@@ -1617,6 +1617,9 @@ export class ArdentRuntime {
   async #systemPrompt(task: Task, memory: string, skills: SkillInfo[], tools: ToolRegistry, preview?: PreviewOverrides): Promise<string> {
     const identity = preview?.identity ?? await readFile(join(this.profileDir, this.config.identity.identity_file), 'utf8');
     const soul = preview?.soul ?? await readFile(join(this.profileDir, this.config.identity.soul_file), 'utf8');
+    // Match the portable persona digest over canonical JSON without storing the private persona text.
+    this.store.append(task.id, 'effective_persona', { sha256: createHash('sha256')
+      .update(JSON.stringify({ identity_md: identity, soul_md: soul })).digest('hex') });
     const index = skills.filter(item => item.enabled).map(item => `${item.name} (${item.hash.slice(0, 12)}): ${item.description}`).join('\n');
     const teamRow: unknown = task.context === 'peer'
       ? this.store.db.prepare("SELECT detail_json FROM events WHERE task_id=? AND kind='team_envelope' ORDER BY sequence DESC LIMIT 1").get(task.id)
