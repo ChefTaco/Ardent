@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RequestSources } from './context.js';
 import { ExecutionContextSchema, ExecutionSource, localTaskId, type TaskExecution } from './execution.js';
 import type { TaskEvent, TaskStore } from './store.js';
 
@@ -19,7 +20,7 @@ export const TaskLineageSchema = z.object({
   continuations: z.array(Related),
   model_attempts: z.array(z.object({ step: z.number().int(), attempt: z.number().int(), backend: z.string().nullable(),
     request_id: z.string().nullable(), ref: z.string().nullable(), started_ms: z.number().int(), usage: z.unknown().nullable(),
-    repair: z.boolean().optional() })),
+    repair: z.boolean().optional(), requested_model: z.string().optional(), request_sources: RequestSources.optional() })),
   tools: z.array(z.object({ call_id: z.string(), name: z.string(), effect: z.string().nullable(), state: ToolLineageState })),
   artifacts: z.array(z.object({ sha256: z.string(), name: z.string(), mime: z.string().nullable(), size: z.number().int().nullable(),
     artifact_id: z.string().nullable(), source: z.enum(['manifest', 'artifact_registered', 'research_artifacts']), created_ms: z.number().int(),
@@ -79,6 +80,9 @@ export function taskLineage(store: TaskStore, instance: string, taskId: string):
       ordinals.set(step, ordinal);
       open = { step, attempt: integer(detail.attempt) ?? ordinal, backend: text(detail.backend), request_id: text(detail.request_id),
         ref: text(detail.ref), started_ms: event.created_ms, usage: null, ...(detail.repair === true ? { repair: true } : {}) };
+      const sources = RequestSources.safeParse(detail.request_sources);
+      if (sources.success) open.request_sources = sources.data;
+      if (typeof detail.requested_model === 'string') open.requested_model = detail.requested_model;
       modelAttempts.push(open);
     } else if ((event.kind === 'model_result' || event.kind === 'model_repair_result') && open) {
       open.usage = detail.usage ?? null;

@@ -21,7 +21,7 @@ import { classifyPending, interruptedAttempt, MAX_OPERATOR_RESULT_BYTES, reason,
 import { MAGNUS_OWNER_READ_TOOLS, MAGNUS_NODE_OWNER_READ_TOOLS } from './magnus-owner-reads.js';
 import { z } from 'zod';
 import { TeamEnvelope, TeamResult } from './team-contract.js';
-import { contextDispositions, contextManifest, fitModelMessages, fitObservedMessages, type ObservedContext } from './context.js';
+import { contextDispositions, contextManifest, fitObservedMessages, requestSources, type ObservedContext } from './context.js';
 import { ContextCheckpoints, tokenEstimate } from './context-checkpoints.js';
 import { loadModelPolicy } from './model-policy.js';
 import { BackendEventSchema, type BackendEventSink } from './backend-events.js';
@@ -32,6 +32,7 @@ import { LiveTextHub } from './live-text.js';
 import { ArtifactManifests } from './artifact-manifests.js';
 import { DevelopmentRecords } from './development.js';
 import { registerDevelopmentNoteTool, registerMissionTools, type MissionToolDeps } from './mission-tools.js';
+import { prepareVariation } from './variation.js';
 import { acceptPreview, previewOverrides, PREVIEW_ARTIFACT_TTL_SECONDS, type PreviewOverrides, type PreviewSubmit } from './preview.js';
 import { acceptMission, contextItemMessages, missionEnvelope, missionRecord, missionTeamResult, type MissionSubmit } from './missions.js';
 import { compactToolArguments } from './tool-arguments.js';
@@ -267,10 +268,15 @@ export class ArdentRuntime {
   acceptPreview(input: PreviewSubmit, caller = 'management', execution: ExecutionAcceptance = { context: input.execution }): Task {
     if (this.#draining) throw notAcceptingWork('Gateway is draining and cannot accept new work');
     void this.artifactManifests.sweepExpired().catch(() => { /* A later sweep retries. */ });
-    return acceptPreview(request => this.store.accept({ caller, context: 'preview', prompt: request.prompt,
+    const parentId = input.overrides.variation_of;
+    if (parentId && (input.session_id || this.config.execution.backend !== 'llamacpp'))
+      throw invalidRequest('A variation needs a fresh llama.cpp preview without a session');
+    const variation = parentId ? prepareVariation(this.store, this.instanceRef, parentId, input.prompt) : undefined;
+    const acceptedExecution = variation ? { ...execution, context: variation.parentExecution } : execution;
+    return acceptPreview(request => this.store.accept({ caller, context: 'preview', prompt: variation?.prompt ?? request.prompt,
       ...(request.idempotencyKey ? { idempotencyKey: request.idempotencyKey } : {}), ...(request.sessionId ? { sessionId: request.sessionId } : {}),
       backend: this.config.execution.backend, deadlineMs: Date.now() + this.config.execution.deadline_seconds * 1000,
-      content: request.content, onAccepted: request.onAccepted, execution: this.#execution(execution) }), this.store, input);
+      content: request.content, onAccepted: request.onAccepted, execution: this.#execution(acceptedExecution) }), this.store, input);
   }
   /**
    * Whether this gateway is still executing the task. A finished task can still
@@ -604,7 +610,7 @@ export class ArdentRuntime {
     const taskContext: ArdentTaskPluginContext = { ...pluginContext(this, env), task,
       baseTools: baseTools.list(task.context), ...(taskEnvelope ? { envelope: taskEnvelope } : {}),
       ...(recordedExecution ? { execution: recordedExecution.context } : {}) };
-    return { preview, skills, taskContext, taskTools: pluginTaskTools(this.#plugins, taskContext) };
+    return { preview, skills, taskContext, taskTools: preview?.variation_of ? new ToolRegistry() : pluginTaskTools(this.#plugins, taskContext) };
   }
   /** Hold a resuming task as `unknown` with a recovery status an operator can act on. Never returns. */
   #hold(task: Task, status: 'awaiting_decision' | 'unsupported', why: RecoveryReason, attempt: number, reconcilable: (call: ToolInvocation) => boolean = () => false): never {
@@ -690,7 +696,7 @@ export class ArdentRuntime {
         })();
       }
       this.store.append(task.id, 'skills_selected', { skills: skills.filter(item => item.enabled).map(item => ({ name: item.name, hash: item.hash })) });
-      const memory = await this.#memoryContext(task, env, taskContext);
+      const memory = preview?.variation_of ? { text: '' } : await this.#memoryContext(task, env, taskContext);
       let system = await this.#systemPrompt(task, memory.text, skills, taskTools, preview);
       for (const plugin of this.#plugins) if (plugin.systemPrompt) {
         system = await plugin.systemPrompt(taskContext, { prompt: system, memory: memory.text, skills, tools: taskTools });
@@ -940,12 +946,12 @@ export class ArdentRuntime {
             this.store.append(task.id, 'research_repair_attempt', { reason: error instanceof Error ? error.message : 'Invalid research result' });
             const instruction = `Convert your preceding answer into one valid JSON object with keys: question, scope, as_of, findings, claims, contrary_evidence, coverage_gaps, artifact_ids, answer_markdown, and optionally source_assessments and team_result when a validated team mission was supplied. Return only JSON, no code fence or commentary. Use only these observed source IDs: ${JSON.stringify([...evidence.sourceIds])}. Use only these observed artifact IDs: ${JSON.stringify([...evidence.artifactIds])}. Claims and source assessments require observed source IDs. Classify source reporting as original, secondary, or unknown only with an explicit basis; do not infer independence from distinct URLs. If no sources were retrieved, use empty findings and claims and state the retrieval gap. Preserve uncertainty and do not invent evidence.`;
             const repairMessages: typeof messages = [...messages, { role: 'assistant', content: answer }, { role: 'user', content: instruction }];
-            const repairInput = await fitModelMessages(repairMessages, [], evidence.sourceIds, evidence.artifactIds,
+            const repairInput = await fitObservedMessages(true, repairMessages, [], evidence.sourceIds, evidence.artifactIds,
               llamaInputBudget!, contextLimitChars, (candidate, tools) => backend.countInputTokens(candidate, tools, abort.signal, llamaRequest(step)));
             this.store.append(task.id, 'model_input_budget', { step, repair: true,
               input_tokens: repairInput.inputTokens, max_input_tokens: repairInput.maxInputTokens,
               tokenizer: repairInput.tokenizer });
-            const repairAttempt = startModel(step, { repair: true });
+            const repairAttempt = startModel(step, { repair: true, requested_model: resolveReference(llamaConfig.model, env), request_sources: requestSources(repairInput) });
             const repaired = await complete(step, true, repairAttempt.request_id, repairInput, repairMessages, [], () => backend.complete(repairInput.messages, [], abort.signal, false, undefined, undefined, llamaRequest(step, repairAttempt.headers)));
             this.store.append(task.id, 'model_repair_result', { usage: repaired.usage ?? null, tool_calls: repaired.toolCalls.length, content_chars: repaired.content.length });
             if (repaired.toolCalls.length) throw new Error('Research repair attempted an unexpected tool call');
@@ -1060,7 +1066,7 @@ export class ArdentRuntime {
           if (retrieved) messages.push({ role: 'user', content: retrieved });
         }
         const originalMessages = messages.slice();
-        const fitted = await fitObservedMessages(observers.length > 0, originalMessages, schemas, evidence.sourceIds, evidence.artifactIds,
+        const fitted = await fitObservedMessages(true, originalMessages, schemas, evidence.sourceIds, evidence.artifactIds,
           llamaInputBudget!, contextLimitChars, (candidate, tools) => backend.countInputTokens(candidate, tools, abort.signal, llamaRequest(step)));
         if (fitted.changed) {
           messages.splice(0, messages.length, ...fitted.messages);
@@ -1069,8 +1075,9 @@ export class ArdentRuntime {
         }
         this.store.append(task.id, 'model_input_budget', { step, input_tokens: fitted.inputTokens,
           max_input_tokens: fitted.maxInputTokens, tokenizer: fitted.tokenizer });
-        const modelAttempt = startModel(step);
+        const modelAttempt = startModel(step, { requested_model: resolveReference(llamaConfig.model, env), request_sources: requestSources(fitted) });
         const reply = await complete(step, false, modelAttempt.request_id, fitted, originalMessages, schemas, () => backend.complete(messages, schemas, abort.signal, true, chunk => onText?.(chunk, step), onBackendEvent, llamaRequest(step, modelAttempt.headers)));
+        if (preview?.variation_of && reply.toolCalls.length) throw new Error('A comparison variation cannot dispatch tools');
         // The reply and the transcript that includes it are one boundary: a restart reuses this reply.
         const assistant: ChatMessage = reply.toolCalls.length ? { role: 'assistant', content: reply.content || null, tool_calls: reply.toolCalls } : { role: 'assistant', content: reply.content };
         this.store.db.transaction(() => {

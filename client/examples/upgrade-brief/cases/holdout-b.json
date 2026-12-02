@@ -1,0 +1,8 @@
+{
+  "id":"holdout-b",
+  "sources":[
+    {"id":"N2","text":"Vale 3.2 release notes. Upgrade reader before writer. Keep the existing preflight and wait for the signed operations supplement."},
+    {"id":"N1","text":"Vale 3.1 published procedure. Run warm-cache as preflight for the two services."},
+    {"id":"A1","text":"Signed operations supplement for Vale 3.2. Supersede warm-cache with seal-cache before the service rollout. Preserve the order in the 3.2 notes."}
+  ]
+}

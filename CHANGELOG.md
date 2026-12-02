@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Include bounded source-fitting evidence on supported model attempts and support text-only comparison forks of settled direct tasks and missions.
+
+- Add a runnable release-brief example for standalone and managed profiles, with a separate grading rubric and verifiable artifact receipts.
+
 ## 3.8.4
 
 ### Changed

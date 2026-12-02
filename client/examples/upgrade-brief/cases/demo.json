@@ -1,0 +1,8 @@
+{
+  "id": "demo",
+  "sources": [
+    {"id":"N1","text":"Fern 2.0 operator bulletin. Upgrade ledger first, then relay. Before upgrading, run snapshot-v1."},
+    {"id":"N2","text":"Fern 2.1 release notes. The relay accepts the new ledger format. The rollout order is retained. The draft runbook still lists snapshot-v1."},
+    {"id":"A1","text":"Signed operations amendment for Fern 2.1. Before upgrading any service, run seal-snapshot. It replaces snapshot-v1. Keep the rollout order from the original bulletin."}
+  ]
+}

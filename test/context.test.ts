@@ -1,8 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { compactModelMessages, fitModelMessages } from '../src/context.js';
+import { compactModelMessages, fitModelMessages, fitObservedMessages, requestSources } from '../src/context.js';
 import type { ChatMessage } from '../src/llamacpp.js';
 
 describe('deterministic model context compaction', () => {
+  it('keeps fitting evidence for the exact request without copying source contents', async () => {
+    const messages: ChatMessage[] = [{ role: 'system', content: 'Work from the sources.' }, { role: 'user', content: 'Compare the two notes.' }];
+    for (const id of ['note-a', 'note-b', 'note-c', 'note-d']) {
+      messages.push({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'note', arguments: '{}' } }] });
+      messages.push({ role: 'tool', tool_call_id: id, content: 'private-note-material'.repeat(1500) });
+    }
+    const count = async (input: ChatMessage[]) => Math.ceil(JSON.stringify(input).length / 4);
+    const fitted = await fitObservedMessages(true, messages, [], new Set(), new Set(), 4000, 70000, count);
+    const result = requestSources(fitted);
+    expect(result?.total).toBe(4);
+    expect(result?.sources.some(item => item.disposition === 'omitted')).toBe(true);
+    expect(result?.sources.at(-1)?.toolCallId).toBe('note-d');
+    expect(JSON.stringify(result)).not.toContain('private-note-material');
+    expect(requestSources({ ...fitted, manifest: undefined })).toBeUndefined();
+  });
+
   it('retains objective, policy, source references, and complete recent tool-call pairs', () => {
     const source = 'source-observed-1';
     const artifact = 'a'.repeat(64);

@@ -2221,6 +2221,11 @@
                     "default": {},
                     "type": "object",
                     "properties": {
+                      "variation_of": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                      },
                       "soul": {
                         "type": "string",
                         "minLength": 1,
@@ -3953,6 +3958,68 @@
                           },
                           "repair": {
                             "type": "boolean"
+                          },
+                          "requested_model": {
+                            "type": "string"
+                          },
+                          "request_sources": {
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "sources": {
+                                "maxItems": 128,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "index": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "toolCallId": {
+                                      "type": "string",
+                                      "maxLength": 512
+                                    },
+                                    "sha256": {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    },
+                                    "disposition": {
+                                      "type": "string",
+                                      "enum": [
+                                        "retained",
+                                        "omitted",
+                                        "shortened",
+                                        "checkpointed"
+                                      ]
+                                    },
+                                    "reasons": {
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "maxLength": 64
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "index",
+                                    "sha256",
+                                    "disposition",
+                                    "reasons"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "sources"
+                            ]
                           }
                         },
                         "required": [
@@ -5996,6 +6063,12 @@
                           "type": "number",
                           "enum": [
                             2
+                          ]
+                        },
+                        "task_variation": {
+                          "type": "number",
+                          "enum": [
+                            1
                           ]
                         },
                         "extensions": {

@@ -2073,6 +2073,8 @@ export interface operations {
                     prompt: string;
                     /** @default {} */
                     overrides?: {
+                        /** Format: uuid */
+                        variation_of?: string;
                         soul?: string;
                         identity?: string;
                         skills_enabled?: string[];
@@ -2681,6 +2683,18 @@ export interface operations {
                             started_ms: number;
                             usage: unknown;
                             repair?: boolean;
+                            requested_model?: string;
+                            request_sources?: {
+                                total: number;
+                                sources: {
+                                    index: number;
+                                    toolCallId?: string;
+                                    sha256: string;
+                                    /** @enum {string} */
+                                    disposition: "retained" | "omitted" | "shortened" | "checkpointed";
+                                    reasons: string[];
+                                }[];
+                            };
                         }[];
                         tools: {
                             call_id: string;
@@ -3462,6 +3476,8 @@ export interface operations {
                         capabilities: {
                             /** @enum {number} */
                             artifact_transfer: 2;
+                            /** @enum {number} */
+                            task_variation?: 1;
                             extensions?: {
                                 [key: string]: number;
                             };

@@ -64,6 +64,29 @@ async function waitDone(runtime: ArdentRuntime, id: string): Promise<void> {
 }
 
 describe('preview tasks', () => {
+  it('forks a settled task with independent ancestry and no callable tools', async () => {
+    const { runtime, app, headers, requests } = await setup();
+    const original = runtime.accept('Summarize the sample procedure.');
+    await runtime.run(original.id);
+    expect(runtime.store.get(original.id)?.state).toBe('completed');
+    const originalEvents = runtime.store.events(original.id).length;
+    const submit = () => app.request('/api/v1/preview/tasks', { method: 'POST', headers, body: JSON.stringify({
+      prompt: 'Show a shorter checklist.', overrides: { variation_of: original.id }, idempotency_key: 'variation-example'
+    }) });
+    const response = await submit();
+    expect(response.status).toBe(202);
+    const child = (await response.json() as { task_id: string }).task_id;
+    await waitDone(runtime, child);
+    expect(runtime.store.get(child)?.state).toBe('completed');
+    expect(runtime.executionFor(child)?.parent).toBe(runtime.executionFor(original.id)?.self);
+    expect(requests.at(-1)?.tools ?? []).toHaveLength(0);
+    expect(JSON.stringify(requests.at(-1)?.messages)).toContain('Show a shorter checklist.');
+    expect((await (await submit()).json() as { task_id: string }).task_id).toBe(child);
+    expect(runtime.store.events(original.id)).toHaveLength(originalEvents);
+    const queued = runtime.accept('Unfinished work');
+    expect(() => runtime.acceptPreview({ prompt: 'Change this', overrides: { variation_of: queued.id } })).toThrow(/settled/);
+  });
+
   it('apply overrides for one task without side effects', async () => {
     const hivemem: string[] = [];
     const memoryUrl = await listen(createServer((request, response) => {

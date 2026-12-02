@@ -8,6 +8,8 @@ const PREVIEW_EVENT = 'preview';
 
 /** Unsaved changes to try out. Nothing here is written to the profile. */
 export const PreviewOverrides = z.object({
+  /** Render a text-only variation of a settled task in a fresh context. */
+  variation_of: z.string().guid().optional(),
   soul: z.string().min(1).max(128 * 1024).optional(),
   identity: z.string().min(1).max(128 * 1024).optional(),
   skills_enabled: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/)).max(100).optional(),

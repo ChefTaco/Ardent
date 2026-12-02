@@ -218,3 +218,9 @@ mission scope, team-child admission and artifacts are never selected from it.
   restart; a task accepted before this version has no `execution`, `parent`
   or `children`, but still lists its model attempts, tools and artifacts.
   The `/stream` events are unchanged apart from `accepted`.
+
+### Investigating model inputs
+
+For supported llama.cpp requests the model attempt records the configured model or alias and Emberfold's disposition for each tool-result message at that fit. Match a mission context item by its one-based `context-item-N` reference or a tool result by its call ID. The first 128 results carry indices, message digests and reasons. The total includes results beyond that limit. Omitted messages can still contribute to a compacted summary; a shortened message identifies only the presence of an excerpt. An unavailable or older manifest leaves the field absent. These references describe request construction and cannot establish the cause of an answer.
+
+A preview with `overrides.variation_of` set to a settled local task ID runs a text-only comparison in a new context on a llama.cpp profile. Supply the requested change as the prompt. Ardent builds the input from the original objective, supplied mission context, write-outcome references and artifact digests. The fork has its own task ID and points back to the source in lineage. It has no tool access, inherited session or live memory lookup. It uses the profile's current model settings unless the caller supplies a model override. Uncertain and unfinished source tasks stay in their original recovery flow.

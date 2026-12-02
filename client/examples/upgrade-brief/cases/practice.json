@@ -1,0 +1,8 @@
+{
+  "id": "practice",
+  "sources": [
+    {"id":"N1","text":"Lark 1.1 approved bulletin. Upgrade the catalog first and then update the dashboard. Before starting, run check-index."},
+    {"id":"N2","text":"Lark 1.2 release notes. Dashboard now supports larger catalog exports. The 1.1 rollout order remains in effect."},
+    {"id":"A1","text":"Signed Lark amendment to 1.2. Use verify-index before either service upgrade. This replaces check-index. All other rollout instructions stand."}
+  ]
+}
