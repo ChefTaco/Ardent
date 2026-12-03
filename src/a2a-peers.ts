@@ -4,15 +4,21 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import type { ArdentConfig } from './config.js';
-import { revision } from './config.js';
+import { isLoopbackHost, revision } from './config.js';
 import { conflict, invalidRequest } from './errors.js';
 import { readBearerToken } from '@hivemagnus/hive-common/secrets';
+import { MissionCeiling } from './team-contract.js';
+import { peerPolicyProblems, peerWriteProblems } from './config-policy.js';
 
 const envName = z.string().regex(/^[A-Z][A-Z0-9_]*$/);
 const Peer = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), url: z.string().url(),
   token_env: envName.optional(), inbound_token_env: envName.optional(), outbound_token_env: envName.optional(),
   enabled: z.boolean().default(true), transport_ports: z.array(z.number().int().min(1).max(65535)).default([]),
-  callback_ports: z.array(z.number().int().min(1).max(65535)).default([]), allow_private_callbacks: z.boolean().default(false)
+  callback_ports: z.array(z.number().int().min(1).max(65535)).default([]), allow_private_callbacks: z.boolean().default(false),
+  /** Accept an `http://` url outside loopback. The peer's bearer tokens then travel unencrypted unless the network itself encrypts the link. */
+  allow_cleartext: z.boolean().default(false),
+  /** What this peer may ask for in a team mission. Without it the peer is granted no mission. */
+  mission: MissionCeiling.optional()
 }).strict().superRefine((peer, context) => {
   const legacy = Boolean(peer.token_env);
   const directional = Boolean(peer.inbound_token_env && peer.outbound_token_env);
@@ -35,6 +41,9 @@ export function parsePeersConfig(text: string): PeerConfig[] {
     const url = new URL(peer.url);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search)
       throw invalidRequest(`Invalid A2A peer URL: ${peer.id}`);
+    // Bearer tokens go to this address in both directions' requests; outside loopback they need TLS.
+    if (peer.enabled && url.protocol === 'http:' && !isLoopbackHost(url.hostname) && !peer.allow_cleartext)
+      throw invalidRequest(`A2A peer ${peer.id} has an http:// url outside loopback, which sends its bearer token unencrypted: use an https:// url, or add allow_cleartext: true to the peer when the network already encrypts the link`);
   }
   return peers;
 }
@@ -43,6 +52,22 @@ export async function readPeersConfig(profileDir: string, config: ArdentConfig):
   const text = await readFile(join(profileDir, config.a2a.peers_file), 'utf8');
   parsePeersConfig(text);
   return { text, revision: revision(text) };
+}
+
+/**
+ * Refuse a peer file the management API may not write: a peer token variable that the
+ * configuration (`configs`: the saved and the running one) uses for something else, or a new
+ * token variable that is not named for an A2A peer. Returns the parsed peers.
+ */
+export async function assertPeersWritable(profileDir: string, configs: readonly ArdentConfig[], text: string): Promise<PeerConfig[]> {
+  const peers = parsePeersConfig(text);
+  const config = configs[0];
+  if (!config) throw new Error('A configuration is required');
+  // An unreadable current file has no names to keep.
+  const current = await listPeers(profileDir, config).catch(() => []);
+  const problems = [...new Set([...configs.flatMap(item => peerPolicyProblems(peers, item)), ...peerWriteProblems(peers, current)])];
+  if (problems.length) throw invalidRequest(`Invalid peer configuration: ${problems.join('; ')}`);
+  return peers;
 }
 
 export async function savePeersConfig(profileDir: string, config: ArdentConfig, text: string, expectedRevision: string): Promise<string> {
@@ -138,6 +163,9 @@ export class PeerAuthenticator {
 
 export async function loadPeers(profileDir: string, config: ArdentConfig, env: NodeJS.ProcessEnv = process.env): Promise<{ peers: PeerConfig[]; authenticate: (authorization: string | undefined) => string | undefined; authenticator: PeerAuthenticator }> {
   const peers = await listPeers(profileDir, config);
+  // A peer token variable is the peer's own: a file that points one at another credential is not used.
+  const policy = peerPolicyProblems(peers, config);
+  if (policy.length) throw new Error(policy.join('; '));
   const authenticator = new PeerAuthenticator(peers, peerCredentials(peers, env));
   return { peers, authenticate: authorization => authenticator.authenticate(authorization), authenticator };
 }

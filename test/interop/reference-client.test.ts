@@ -67,7 +67,7 @@ describe('Assistant child claim against independent root coordination', () => {
         fixture.once('exit', code => { clearTimeout(timeout); reject(new Error(`Hermes root exited ${code}: ${stderr}`)); });
       });
       await initTestProfile(dir);
-      await writeFile(join(dir, 'peers.yaml'), `schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:${port}\n    token_env: COORDINATOR_TOKEN\n  - id: peerb\n    url: http://127.0.0.1:${port}\n    token_env: PEERB_TOKEN\n`);
+      await writeFile(join(dir, 'peers.yaml'), `schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:${port}\n    token_env: COORDINATOR_TOKEN\n    mission:\n      allowed_actions: [observe, analyze]\n      allowed_resources: ["public:news"]\n  - id: peerb\n    url: http://127.0.0.1:${port}\n    token_env: PEERB_TOKEN\n    mission:\n      allowed_actions: [observe, analyze]\n      allowed_resources: ["public:news"]\n`);
       const config = (await loadConfig(dir)).config;
       const env = { COORDINATOR_TOKEN: 'coordinator-root-token-1234567890', PEERB_TOKEN: 'peerb-child-token-1234567890' };
       const runtime = new ArdentRuntime(dir, config, env);
@@ -201,7 +201,7 @@ describe('independent Python A2A 1.0 client against Ardent server', () => {
     const dir = await mkdtemp(join(tmpdir(), 'ardent-reference-'));
     dirs.push(dir);
     await initTestProfile(dir);
-    await writeFile(join(dir, 'peers.yaml'), `schema_version: 1\npeers:\n  - id: python-reference\n    url: http://127.0.0.1:${port}\n    token_env: REFERENCE_TOKEN\n    transport_ports: [${port + 1}]\n    callback_ports: [${port}]\n    allow_private_callbacks: true\n  - id: coordinator\n    url: http://127.0.0.1:${port}\n    token_env: COORDINATOR_TOKEN\n`);
+    await writeFile(join(dir, 'peers.yaml'), `schema_version: 1\npeers:\n  - id: python-reference\n    url: http://127.0.0.1:${port}\n    token_env: REFERENCE_TOKEN\n    transport_ports: [${port + 1}]\n    callback_ports: [${port}]\n    allow_private_callbacks: true\n  - id: coordinator\n    url: http://127.0.0.1:${port}\n    token_env: COORDINATOR_TOKEN\n    mission:\n      allowed_actions: [observe, analyze, create_artifact]\n      allowed_resources: ["public:news"]\n`);
     const config = (await loadConfig(dir)).config;
     config.providers.llamacpp.base_url = `http://127.0.0.1:${modelAddress.port}/`;
     config.providers.llamacpp.model = 'fixture';

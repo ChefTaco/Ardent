@@ -63,7 +63,7 @@ type Deliverable = { name: string; mime: 'application/pdf' | 'image/png'; size: 
 async function exporter(deliverables: Record<string, Deliverable>, options: { advertiseV2?: boolean } = {}) {
   const dir = await temp('ardent-export-');
   await initProfile(dir);
-  await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: receiver\n    url: http://127.0.0.1:9/\n    token_env: LINK_TOKEN\n');
+  await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: receiver\n    url: http://127.0.0.1:9/\n    token_env: LINK_TOKEN\n    mission:\n      allowed_actions: ["extension:deliver:deliver"]\n      allowed_resources: ["item:*"]\n');
   const loaded = await loadConfig(dir);
   const config = loaded.config;
   config.a2a.bindings = ['jsonrpc'];

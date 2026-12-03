@@ -7,6 +7,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { instanceRefProblem } from './execution.js';
 import { conflict, invalidRequest } from './errors.js';
+import { configPolicyProblems } from './config-policy.js';
 
 const envName = /^[A-Z][A-Z0-9_]*$/;
 const pathName = /^[A-Za-z0-9._-]+\.md$/;
@@ -47,7 +48,7 @@ const PluginSettings = z.record(z.string().min(1).max(128), z.unknown()).refine(
 }, 'Plugin settings must be JSON of at most 64 KiB');
 const magnusControlDefault = { enabled: false, base_url: '${ARDENT_MAGNUS_API_URL}', token_env: 'ARDENT_MAGNUS_READ_TOKEN' };
 const a2aRateLimitDefault = { enabled: true, ip_requests_per_minute: 600, ip_burst: 120, peer_requests_per_minute: 300, peer_burst: 60, max_concurrent_tasks_per_peer: 16, trusted_proxies: [] as string[] };
-const a2aDefault = { rate_limit: a2aRateLimitDefault, enabled: false, protocol_version: '1.0' as const, bindings: ['jsonrpc' as const, 'http-json' as const], public_url: '${ARDENT_A2A_PUBLIC_URL}', listen_host: '127.0.0.1', peers_file: 'peers.yaml', hermes_compat: false };
+const a2aDefault = { rate_limit: a2aRateLimitDefault, enabled: false, protocol_version: '1.0' as const, bindings: ['jsonrpc' as const, 'http-json' as const], public_url: '${ARDENT_A2A_PUBLIC_URL}', listen_host: '127.0.0.1', tls_terminated: false, peers_file: 'peers.yaml', hermes_compat: false };
 const researchDefault = { enabled: false, searxng_url: '${ARDENT_SEARXNG_URL}', firecrawl_url: '${ARDENT_FIRECRAWL_URL}', firecrawl_token_env: 'FIRECRAWL_API_KEY' };
 
 /** Default for `execution.max_parallel_tool_calls`. */
@@ -83,7 +84,9 @@ export const ConfigSchema = z.object({
   memory: z.discriminatedUnion('provider', [NoMemory, HiveMemConfigSchema]).default({ provider: 'none' }),
   research: z.object({ enabled: z.boolean().default(false), searxng_url: urlReference.default('${ARDENT_SEARXNG_URL}'), firecrawl_url: urlReference.default('${ARDENT_FIRECRAWL_URL}'), firecrawl_token_env: z.string().regex(envName).default('FIRECRAWL_API_KEY') }).strict().default(researchDefault),
   skills: z.object({ directories: z.array(z.string().regex(/^[A-Za-z0-9._/-]+$/)).max(16).default(['skills']), enabled: z.array(z.string().min(1).max(100)).max(100).default([]) }).strict().default({ directories: ['skills'], enabled: [] }),
-  a2a: z.object({ enabled: z.boolean().default(false), protocol_version: z.literal('1.0').default('1.0'), bindings: z.array(z.enum(['jsonrpc', 'http-json', 'grpc'])).min(1).default(['jsonrpc', 'http-json']), public_url: urlReference.default('${ARDENT_A2A_PUBLIC_URL}'), listen_host: z.string().min(1).default('127.0.0.1'), listen_port: z.number().int().min(1).max(65534).optional(), peers_file: z.string().regex(/^[A-Za-z0-9._-]+\.yaml$/).default('peers.yaml'),
+  a2a: z.object({ enabled: z.boolean().default(false), protocol_version: z.literal('1.0').default('1.0'), bindings: z.array(z.enum(['jsonrpc', 'http-json', 'grpc'])).min(1).default(['jsonrpc', 'http-json']), public_url: urlReference.default('${ARDENT_A2A_PUBLIC_URL}'), listen_host: z.string().min(1).default('127.0.0.1'),
+    /** The A2A listener serves plain HTTP and gRPC. Set true only when `listen_host` is not loopback and TLS, or an encrypted private network, already protects every connection to it. */
+    tls_terminated: z.boolean().default(false), listen_port: z.number().int().min(1).max(65534).optional(), peers_file: z.string().regex(/^[A-Za-z0-9._-]+\.yaml$/).default('peers.yaml'),
     /** Serve Hermes Agent team-card discovery and slash-style JSON-RPC method aliases. */
     hermes_compat: z.boolean().default(false),
     /** Request and task limits. `trusted_proxies` lists the reverse proxies whose X-Forwarded-For is believed; by default none is. */
@@ -147,6 +150,9 @@ export function parseConfig(text: string): ArdentConfig {
   const value: unknown = doc.toJS();
   const parsed = ConfigSchema.safeParse(value);
   if (!parsed.success) throw invalidRequest(`Invalid Ardent config: ${parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  // Which variables a field may name, and what a Codex command may be (src/config-policy.ts).
+  const policy = configPolicyProblems(parsed.data);
+  if (policy.length) throw invalidRequest(`Invalid Ardent config: ${policy.join('; ')}`);
   return parsed.data;
 }
 
@@ -154,6 +160,18 @@ export async function loadConfig(dir: string): Promise<LoadedConfig> {
   const path = join(dir, 'config.yaml');
   const text = await readFile(path, 'utf8');
   return { config: parseConfig(text), revision: revision(text), text, path };
+}
+
+/** A loopback address or name: traffic to it never leaves the host. */
+export function isLoopbackHost(host: string): boolean {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '');
+  return name === 'localhost' || name === '::1' || /^127(?:\.\d{1,3}){3}$/.test(name);
+}
+
+/** Why the A2A listener must not start as configured, if so: it serves plain HTTP and gRPC. */
+export function a2aListenProblem(config: ArdentConfig): string | undefined {
+  if (!config.a2a.enabled || config.a2a.tls_terminated || isLoopbackHost(config.a2a.listen_host)) return undefined;
+  return `a2a.listen_host ${config.a2a.listen_host} is not a loopback address, and the A2A listener serves plain HTTP and gRPC: set a2a.listen_host to 127.0.0.1 behind a TLS proxy, or add a2a.tls_terminated: true when TLS or an encrypted private network already protects every connection to that address`;
 }
 
 export function resolveReference(value: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -193,6 +211,8 @@ export function runtimeProblems(config: ArdentConfig, env: NodeJS.ProcessEnv = p
   if (config.channels.mattermost.enabled && !env[config.channels.mattermost.token_env]) problems.push('Mattermost token is missing');
   if (config.channels.mattermost.enabled) need('channels.mattermost.base_url', config.channels.mattermost.base_url);
   if (config.a2a.enabled) need('a2a.public_url', config.a2a.public_url);
+  const listen = a2aListenProblem(config);
+  if (listen) problems.push(listen);
   if (config.memory.provider === 'hivemem') {
     need('memory.base_url', config.memory.base_url);
     if (!env[config.memory.token_env]) problems.push('HiveMem token is missing');

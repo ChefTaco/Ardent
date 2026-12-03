@@ -13,6 +13,42 @@ const Action = z.union([
   CoreTeamAction,
   z.string().regex(/^extension:[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9_]{0,63}$/)
 ]);
+export const TeamAction = Action;
+
+/**
+ * What a configured peer may ask for in a mission (peers.yaml `mission`). A mission envelope is
+ * written by the peer that sends it, so its `allowed_actions` and `resources` are a request, not
+ * an authority: the receiving profile grants only what its own ceiling for that peer covers.
+ * A resource entry matches exactly, or as a prefix when it ends with `*`.
+ */
+export const MissionCeiling = z.object({
+  allowed_actions: z.array(Action).max(16).refine(value => new Set(value).size === value.length, 'Duplicate action'),
+  allowed_resources: z.array(z.string().trim().min(1).max(200).refine(value => !value.slice(0, -1).includes('*'), 'Only a trailing * is a wildcard'))
+    .max(64).refine(value => new Set(value).size === value.length, 'Duplicate resource')
+}).strict();
+export type MissionCeiling = z.infer<typeof MissionCeiling>;
+
+/** The message a peer is given when its mission asks for more than this profile grants it. */
+export const MISSION_CEILING_REFUSAL = 'Team mission exceeds what this profile grants the calling peer';
+export class MissionCeilingError extends Error {
+  constructor(readonly detail: string) { super(MISSION_CEILING_REFUSAL); this.name = 'MissionCeilingError'; }
+}
+
+function resourceWithinCeiling(resource: string, patterns: readonly string[]): boolean {
+  return patterns.some(pattern => pattern.endsWith('*') ? resource.startsWith(pattern.slice(0, -1)) : resource === pattern);
+}
+
+/**
+ * Refuse a mission whose actions or resources go beyond the ceiling configured for its caller.
+ * A peer with no ceiling is granted no mission at all: it can still send ordinary peer tasks.
+ */
+export function assertMissionWithinCeiling(mission: Pick<TeamMission, 'allowed_actions' | 'resources'>, ceiling: MissionCeiling | undefined): void {
+  if (!ceiling) throw new MissionCeilingError('the peer has no mission ceiling in peers.yaml');
+  const action = mission.allowed_actions.find(value => !ceiling.allowed_actions.includes(value));
+  if (action !== undefined) throw new MissionCeilingError(`action ${action} is not in the peer's allowed_actions`);
+  const resource = mission.resources.find(value => !resourceWithinCeiling(value, ceiling.allowed_resources));
+  if (resource !== undefined) throw new MissionCeilingError(`resource ${resource.slice(0, 120)} is not covered by the peer's allowed_resources`);
+}
 
 /** The mission shape without its cross-field rules (Zod 4 cannot omit fields from a refined object). */
 export const TeamMissionShape = z.object({

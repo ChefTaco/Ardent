@@ -298,7 +298,7 @@ describe('A2A server transport', () => {
     });
     const dir = await temp();
     await initTestProfile(dir);
-    await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:9900\n    token_env: ARDENT_TEST_PEER_TOKEN\n    transport_ports: [9901]\n');
+    await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:9900\n    token_env: ARDENT_TEST_PEER_TOKEN\n    transport_ports: [9901]\n    mission:\n      allowed_actions: [observe]\n      allowed_resources: ["public:news"]\n');
     const config = (await loadConfig(dir)).config;
     config.providers.llamacpp.base_url = model;
     config.providers.llamacpp.model = 'fixture';
@@ -315,7 +315,7 @@ describe('A2A server transport', () => {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No A2A fixture address');
       for (const iface of surface.card.supportedInterfaces) if (iface.protocolBinding !== 'GRPC') iface.url = `http://127.0.0.1:${address.port}/${iface.protocolBinding === 'JSONRPC' ? 'a2a/jsonrpc' : 'a2a/rest'}`;
-      await writeFile(join(dir, 'peers.yaml'), `schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:${address.port}\n    token_env: ARDENT_TEST_PEER_TOKEN\n    transport_ports: [9901]\n`);
+      await writeFile(join(dir, 'peers.yaml'), `schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:${address.port}\n    token_env: ARDENT_TEST_PEER_TOKEN\n    transport_ports: [9901]\n    mission:\n      allowed_actions: [observe]\n      allowed_resources: ["public:news"]\n`);
       const url = `http://127.0.0.1:${address.port}/a2a/rest/message:send`;
       const body = { message: { role: 'ROLE_USER', messageId: 'request-1', parts: [{ text: 'Return fixture answer' }] } };
       const denied = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/a2a+json', 'A2A-Version': '1.0' }, body: JSON.stringify(body) });
@@ -397,6 +397,17 @@ describe('A2A server transport', () => {
       const unsupportedChild = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/a2a+json', 'A2A-Version': '1.0', Authorization: 'Bearer fixture-token-1234567890' }, body: JSON.stringify({ message: { role: 'ROLE_USER', messageId: 'team-child', parts: [{ text: 'Research a topic' }], metadata: { hermesTeamTask: { ...acceptedMission, task_id: 'team-child', mission: { ...acceptedMission.mission, parent_task: 'parent-1' } } } } }) });
       expect((await unsupportedChild.json() as { task?: { status?: { state?: string } } }).task?.status?.state).toBe('TASK_STATE_FAILED');
       expect(modelCalls).toBe(beforeForgery);
+      // A mission is the peer's own request: one that asks for more than peers.yaml grants this peer is refused before any work.
+      for (const [id, mission] of [
+        ['over-resources', { ...acceptedMission.mission, resources: ['public:news', 'magnus:fleet', 'tool:skill_view'] }],
+        ['over-actions', { ...acceptedMission.mission, allowed_actions: ['observe', 'external_publish'] }],
+      ] as const) {
+        const over = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/a2a+json', 'A2A-Version': '1.0', Authorization: 'Bearer fixture-token-1234567890' }, body: JSON.stringify({ message: { role: 'ROLE_USER', messageId: id, parts: [{ text: 'Research a topic' }], metadata: { hermesTeamTask: { ...acceptedMission, task_id: id, mission } } } }) });
+        const refused = await over.json() as { task?: { status?: { state?: string; message?: { parts?: { text?: string }[] } } } };
+        expect(refused.task?.status?.state).toBe('TASK_STATE_FAILED');
+        expect(JSON.stringify(refused.task?.status?.message ?? '')).toContain('exceeds what this profile grants the calling peer');
+        expect(modelCalls).toBe(beforeForgery);
+      }
       const team = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/a2a+json', 'A2A-Version': '1.0', Authorization: 'Bearer fixture-token-1234567890' }, body: JSON.stringify({ message: { role: 'ROLE_USER', messageId: 'team-1', parts: [{ text: 'Research a topic' }], metadata: { hermesTeamTask: acceptedMission } } }) });
       const teamWire = await team.json() as { task?: { id?: string; artifacts?: { parts: { text?: string }[] }[] } };
       const teamResult = JSON.parse(teamWire.task?.artifacts?.[0]?.parts[0]?.text ?? '{}') as { outcome?: string; mission_id?: string };
@@ -487,7 +498,7 @@ describe('Hermes team contract parity', () => {
     });
     const dir = await temp();
     await initTestProfile(dir);
-    await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:9900\n    token_env: COORDINATOR_TOKEN\n');
+    await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:9900\n    token_env: COORDINATOR_TOKEN\n    mission:\n      allowed_actions: [observe]\n      allowed_resources: ["public:news"]\n');
     const config = (await loadConfig(dir)).config;
     config.providers.llamacpp.base_url = base;
     config.providers.llamacpp.model = 'fixture';
@@ -536,7 +547,7 @@ describe('Hermes team contract parity', () => {
     });
     const dir = await temp();
     await initTestProfile(dir);
-    await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:9900\n    token_env: COORDINATOR_TOKEN\n');
+    await writeFile(join(dir, 'peers.yaml'), 'schema_version: 1\npeers:\n  - id: coordinator\n    url: http://127.0.0.1:9900\n    token_env: COORDINATOR_TOKEN\n    mission:\n      allowed_actions: [observe]\n      allowed_resources: ["public:news"]\n');
     const config = (await loadConfig(dir)).config;
     config.providers.llamacpp.base_url = base;
     config.providers.llamacpp.model = 'fixture';

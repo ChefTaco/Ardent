@@ -190,7 +190,13 @@ export async function contextMaintenance(input: unknown): Promise<Record<string,
   }
   const loaded = await loadConfig(request.profile_dir);
   if (loaded.revision !== request.expected_config_sha256) throw new Error('Profile configuration changed before model preparation');
-  const env = { ...process.env, ...parse(await readFile(join(request.profile_dir, '.env'))) };
+  // The profile .env holds credentials: read it only as an owned private regular file.
+  // Checked here because this module also runs on older runtimes (see test/context-overlay-imports.test.ts).
+  const envPath = join(request.profile_dir, '.env');
+  const envStat = await lstat(envPath);
+  if (!envStat.isFile() || envStat.isSymbolicLink() || envStat.uid !== process.getuid?.() || (envStat.mode & 0o077) !== 0)
+    throw new Error('The profile .env file must be a regular file owned by this account with no group or other access');
+  const env = { ...process.env, ...parse(await readFile(envPath)) };
   const summarize: CompactionCall = (route, prompt, signal) => compactWithCodex(loaded.config.providers.codex.command,
     request.profile_dir, route.model, route.reasoning_effort, prompt, signal, env, loaded.config.providers.codex.auth_mode);
   const directory = join(request.work_dir, 'acceptance');

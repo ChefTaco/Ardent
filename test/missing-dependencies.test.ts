@@ -21,7 +21,7 @@ describe('missing backend and channel dependencies', () => {
       try {
         const app = createArdentApi(runtime, loaded, env);
         const request = (path: string, method = 'GET') => app.request(path, { method, headers: { Authorization: 'Bearer fixture-management-token' } });
-        const ready = await app.request('/health/ready');
+        const ready = await request('/health/ready');
         expect(ready.status).toBe(503);
         expect((await ready.json() as { problems: string[] }).problems).toContain('providers.llamacpp.base_url is unresolved');
         const provider = await request('/api/v1/providers/test', 'POST');

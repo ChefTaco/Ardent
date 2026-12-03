@@ -1,5 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
-import { isAbsolute, sep } from "node:path";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { isAbsolute, join, sep } from "node:path";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -22,10 +23,41 @@ const ToolRequest = z.object({ threadId: z.string(), turnId: z.string(), callId:
 const Item = z.object({ threadId: z.string(), turnId: z.string(), item: z.object({ type: z.string(), text: z.string().optional(), phase: z.string().optional() }).passthrough() });
 const TurnComplete = z.object({ threadId: z.string(), turn: z.object({ id: z.string(), status: z.string(), error: z.unknown().nullable().optional() }).passthrough() });
 const execFileAsync = promisify(execFile);
-const productionDisabledFeatures = ['apps', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'computer_use', 'image_generation', 'in_app_browser', 'multi_agent', 'multi_agent_v2', 'view_image'];
+/** Codex's own tool surfaces. Ardent hands a run its tools as dynamic tools, so every run starts with these off. */
+const disabledFeatures = ['apps', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'computer_use', 'image_generation', 'in_app_browser', 'multi_agent', 'multi_agent_v2', 'view_image'];
+/** What a Codex process needs from the gateway environment. The gateway's own credentials are not among them. */
+const CODEX_ENVIRONMENT = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ', 'TERM', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CODEX_HOME'];
+/** How an ordinary run reaches its provider through a proxy or a private certificate authority. Not passed to a zero-tool production run. */
+const CODEX_NETWORK_ENVIRONMENT = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS'];
+/** Thread items a zero-tool production run may complete. */
+const PRODUCTION_ITEM_TYPES = ['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'];
+/** Thread items any other run may complete: the same, its plan, and calls of the dynamic tools Ardent registered. */
+const ORDINARY_ITEM_TYPES = [...PRODUCTION_ITEM_TYPES, 'plan', 'dynamicToolCall'];
+
+/**
+ * The environment of a Codex child process: an allowlist, never the gateway environment. The
+ * gateway holds the management token, peer tokens and service credentials; Codex needs none of them.
+ */
+export function codexEnvironment(env: NodeJS.ProcessEnv, isolatedProduction = false): NodeJS.ProcessEnv {
+  const allowed = isolatedProduction ? CODEX_ENVIRONMENT : [...CODEX_ENVIRONMENT, ...CODEX_NETWORK_ENVIRONMENT];
+  return Object.fromEntries(Object.entries(env).filter(([key]) => allowed.includes(key) || key.startsWith('ARDENT_FIXTURE_')));
+}
+
+/**
+ * The directory Codex runs in: `<profile>/state/codex-cwd`, kept empty. Codex loads project
+ * instructions and configuration from its working directory, and the profile directory holds
+ * the profile's `.env`, so it never runs there.
+ */
+export function codexWorkingDirectory(profileDir: string): string {
+  const dir = join(profileDir, 'state', 'codex-cwd');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || readdirSync(dir).length) throw new Error('Codex working directory state/codex-cwd must be an empty directory; remove what was placed in it');
+  return dir;
+}
 
 export async function assertCodexProtocol(command: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
-  const versionResult = await execFileAsync(command, ['--version'], { timeout: 5000, env });
+  const versionResult = await execFileAsync(command, ['--version'], { timeout: 5000, env: codexEnvironment(env) });
   const version = /^codex-cli (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/m.exec(versionResult.stdout)?.[1];
   if (!version) throw new Error('CODEX_VERSION_UNAVAILABLE: expected codex-cli semantic version');
   return version;
@@ -83,11 +115,18 @@ export class CodexAppServer {
   readonly #closeListeners = new Set<(error: Error) => void>();
   #nextId = 1;
   #closed = false;
-  constructor(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env, isolatedProduction = false) {
+  /** The empty directory this server runs in; thread and turn requests name the same one. */
+  readonly cwd: string;
+  /**
+   * Every App Server starts with an allowlisted environment, Codex's own tool surfaces disabled
+   * and an empty working directory under `profileDir`. `isolatedProduction` (a zero-tool
+   * production run) also withholds proxy and certificate settings.
+   */
+  constructor(command: string, profileDir: string, env: NodeJS.ProcessEnv = process.env, isolatedProduction = false) {
     if (!command || /\s/.test(command)) throw new Error('Codex command must be a single executable path');
-    const childEnv = isolatedProduction ? Object.fromEntries(Object.entries(env).filter(([key]) => ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ', 'TERM', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CODEX_HOME'].includes(key) || key.startsWith('ARDENT_FIXTURE_'))) : { ...env };
-    for (const key of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN']) delete childEnv[key];
-    this.child = spawn(command, ['app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"', ...(isolatedProduction ? productionDisabledFeatures.flatMap(feature => ['--disable', feature]) : [])], { cwd, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    const childEnv = codexEnvironment(env, isolatedProduction);
+    this.cwd = codexWorkingDirectory(profileDir);
+    this.child = spawn(command, ['app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"', ...disabledFeatures.flatMap(feature => ['--disable', feature])], { cwd: this.cwd, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     createInterface({ input: this.child.stdout }).on('line', line => this.#receive(line));
     this.child.stderr.resume(); // Drain diagnostics without copying potentially sensitive output into Ardent logs.
     this.child.stdin.on('error', () => { /* EPIPE after exit; the exit handler rejects pending requests. */ });
@@ -220,9 +259,13 @@ export class CodexHarnessBackend {
       const auth = await server.accountStatus();
       if (auth !== this.config.auth_mode) throw new Error(auth === 'login-required' ? 'CODEX_LOGIN_REQUIRED' : 'CODEX_WRONG_AUTH_MODE');
       if (execution?.verifyRoute && !(await server.listedModelEfforts()).get(model)?.has(reasoningEffort ?? 'medium')) throw new Error('CODEX_MODEL_UNAVAILABLE');
-      if (isolatedProduction) {
+      {
+        // The effective Codex configuration must show its own tool surfaces off and no MCP server
+        // enabled: a tool Codex runs itself is outside Ardent's scoping and effect journal.
         const loaded = z.object({ config: z.object({ mcp_servers: z.record(z.string(), z.object({ enabled: z.boolean().optional() }).passthrough()).default({}), features: z.record(z.string(), z.boolean().nullable()).default({}) }).passthrough() }).parse(await server.request('config/read', { includeLayers: false }));
-        if (Object.values(loaded.config.mcp_servers).some(server => server.enabled !== false) || productionDisabledFeatures.some(feature => loaded.config.features[feature] !== false)) throw new Error('CODEX_PRODUCTION_TOOL_ISOLATION_FAILED');
+        if (Object.values(loaded.config.mcp_servers).some(server => server.enabled !== false) || disabledFeatures.some(feature => loaded.config.features[feature] !== false))
+          throw new Error(isolatedProduction ? 'CODEX_PRODUCTION_TOOL_ISOLATION_FAILED'
+            : 'CODEX_TOOL_ISOLATION_FAILED: the Codex configuration enables an MCP server or a built-in tool surface; set enabled = false for every MCP server in config.toml under the Codex home');
       }
       const dynamicTools = tools.list(context).map(tool => {
         const schema = tools.schemas(context).find(entry => {
@@ -246,7 +289,7 @@ export class CodexHarnessBackend {
         threadId = await server.resumeThread(execution.resume.threadId);
         if (threadId !== execution.resume.threadId) throw new CodexThreadUnverifiedError('thread/resume returned a different thread');
       } else {
-        threadId = await server.startThread({ model, ...(reasoningEffort ? { config: { model_reasoning_effort: reasoningEffort } } : {}), cwd: this.profileDir, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: !execution?.durableThread, serviceName: 'magnus-ardent', baseInstructions: system, dynamicTools });
+        threadId = await server.startThread({ model, ...(reasoningEffort ? { config: { model_reasoning_effort: reasoningEffort } } : {}), cwd: server.cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: !execution?.durableThread, serviceName: 'magnus-ardent', baseInstructions: system, dynamicTools });
         await execution?.onIdentifiers?.({ threadId, turnId: null });
       }
       let tokenUsage: unknown | null = null;
@@ -255,6 +298,7 @@ export class CodexHarnessBackend {
       let currentTurnId = '';
       let outputTurnId = '';
       const answers = new Map<string, string>();
+      const dispatchedCallIds = new Set<unknown>();
       const outputs = new Map<string, Array<{ callId: string; tool: string; result: ToolResult }>>();
       const finished = new Map<string, z.infer<typeof TurnComplete>>();
       const waiters = new Map<string, { resolve: (turn: z.infer<typeof TurnComplete>) => void; reject: (error: Error) => void }>();
@@ -301,6 +345,7 @@ export class CodexHarnessBackend {
           const params = ToolRequest.safeParse(message.params);
           if (!params.success || params.data.threadId !== threadId || message.id === undefined) return;
           toolCalls++;
+          dispatchedCallIds.add(params.data.callId);
           const respondResult = (result: ToolResult) => {
             // A result that arrives after run() settled must not be appended to a
             // task whose terminal state has already been recorded.
@@ -343,7 +388,12 @@ export class CodexHarnessBackend {
         } else if (message.method === 'item/completed') {
           const item = Item.safeParse(message.params);
           if (!item.success || item.data.threadId !== threadId || !matchesProductionTurn(item.data.turnId)) return;
-          if (['commandExecution', 'fileChange'].includes(item.data.item.type) || (isolatedProduction && !['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'].includes(item.data.item.type))) { rejectWaiters(new Error('Codex used a forbidden built-in execution surface')); return; }
+          // An allowlist for every run: anything else is a tool surface Codex ran by itself. An item
+          // that carries the id of a dynamic tool call Ardent dispatched is that call, whatever its type.
+          const itemIds = [item.data.item.callId, item.data.item.id].filter(value => typeof value === 'string');
+          const allowedItem = isolatedProduction ? PRODUCTION_ITEM_TYPES.includes(item.data.item.type)
+            : ORDINARY_ITEM_TYPES.includes(item.data.item.type) || (!['commandExecution', 'fileChange'].includes(item.data.item.type) && itemIds.some(id => dispatchedCallIds.has(id)));
+          if (!allowedItem) { rejectWaiters(new Error('Codex used a forbidden built-in execution surface')); return; }
           if (isolatedProduction && item.data.item.type === 'agentMessage' && (typeof item.data.item.id !== 'string' || !item.data.item.id)) { rejectProduction(new Error('CODEX_PRODUCTION_ITEM_ID_INVALID'), item.data.turnId); return; }
           if (item.data.item.type === 'agentMessage' && !enforceOutput(item.data.turnId, typeof item.data.item.id === 'string' ? item.data.item.id : `completed-${item.data.turnId}`, item.data.item.text ?? '', 'completed')) return;
           if (item.data.item.type === 'agentMessage' && item.data.item.phase === 'final_answer') answers.set(item.data.turnId, item.data.item.text ?? '');
@@ -362,7 +412,7 @@ export class CodexHarnessBackend {
         for (let step = 0; step <= maxToolCalls; step++) {
           await beforeStep?.();
           if (signal.aborted) throw new Error('Codex task cancelled or deadline elapsed');
-          currentTurnId = await server.startTurn({ threadId, input: [{ type: 'text', text: input }, ...(step === 0 && !execution?.resume ? imagePaths.map(path => ({ type: 'localImage', path })) : [])], cwd: this.profileDir, approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly' }, model, ...(reasoningEffort ? { effort: reasoningEffort } : {}), ...(execution?.outputSchema ? { outputSchema: execution.outputSchema } : {}) });
+          currentTurnId = await server.startTurn({ threadId, input: [{ type: 'text', text: input }, ...(step === 0 && !execution?.resume ? imagePaths.map(path => ({ type: 'localImage', path })) : [])], cwd: server.cwd, approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly' }, model, ...(reasoningEffort ? { effort: reasoningEffort } : {}), ...(execution?.outputSchema ? { outputSchema: execution.outputSchema } : {}) });
           await execution?.onIdentifiers?.({ threadId, turnId: currentTurnId });
           if (isolatedProduction && outputTurnId && outputTurnId !== currentTurnId) rejectProduction(new Error('CODEX_PRODUCTION_TURN_MISMATCH'), currentTurnId);
           onEvent?.({ kind: 'started', backend: 'codex' });

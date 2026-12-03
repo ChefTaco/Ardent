@@ -17,7 +17,8 @@ import { llamaEndpoint, LlamaCppBackend } from './llamacpp.js';
 import { assertCodexProtocol, CodexAppServer } from './codex.js';
 import { toJsonSchema } from './json-schema.js';
 import { readIdentity, writeIdentity, identityHistory, restoreIdentity } from './identity.js';
-import { inboundTokenEnv, listPeers, outboundTokenEnv, parsePeersConfig, readPeersConfig, savePeersConfig, type PeerAuthenticator } from './a2a-peers.js';
+import { assertPeersWritable, inboundTokenEnv, listPeers, outboundTokenEnv, readPeersConfig, savePeersConfig, type PeerAuthenticator } from './a2a-peers.js';
+import { codexCommandChanged, codexCommandWriteProblem, configWriteProblems } from './config-policy.js';
 import { OPENMETRICS_CONTENT_TYPE, renderMetrics } from './metrics.js';
 import { ArdentA2AClient } from './a2a-client.js';
 import { TelegramAdapter } from './telegram.js';
@@ -73,7 +74,18 @@ const ReadyBody = z.object({ status: z.enum(['ready', 'not_ready']), service: z.
 /** How long a replaced inbound credential stays valid after a rotation, unless the request says otherwise. */
 const DEFAULT_CREDENTIAL_OVERLAP_SECONDS = 300;
 const CredentialRotation = z.object({ overlap_seconds: z.number().int().min(0).max(3600).optional() }).strict();
-const ManagementToken = z.string().min(16).max(4096).regex(/^\S+$/);
+/** Shortest management token the gateway starts with or rotates to. `ardent init` writes 64 characters. */
+export const MANAGEMENT_TOKEN_MIN_LENGTH = 32;
+const ManagementToken = z.string().min(MANAGEMENT_TOKEN_MIN_LENGTH).max(4096).regex(/^\S+$/);
+/**
+ * Why the gateway must not start with the management token `env` holds, if so. An unset token is
+ * not a problem here: every management request is then refused.
+ */
+export function managementTokenProblem(env: NodeJS.ProcessEnv, tokenEnv: string): string | undefined {
+  const token = env[tokenEnv];
+  if (!token || ManagementToken.safeParse(token).success) return undefined;
+  return `The management token in ${tokenEnv} (api.token_env) must be one token of at least ${MANAGEMENT_TOKEN_MIN_LENGTH} characters without spaces; set a longer random value for ${tokenEnv} in the profile .env file`;
+}
 const ManagementCredentialRotated = z.object({ reloaded: z.literal(true), token_env: z.string(), changed: z.boolean(),
   previous_valid_until: z.string().datetime().nullable().describe('Until when the replaced token is still accepted, or null') });
 const PeerCredentialsRotated = z.object({ reloaded: z.literal(true), peers: z.number().int().describe('Enabled peers'), changed: z.array(z.string()).describe('Peers whose inbound token changed'),
@@ -159,7 +171,7 @@ export function ardentOpenApi(): object {
     } },
     paths: {
       '/health/live': { get: { operationId: 'getLiveness', responses: { '200': jsonResponse('Process is running (HiveCommon liveness body)', LiveBody) } } },
-      '/health/ready': { get: { operationId: 'getReadiness', description: 'HiveCommon readiness body plus problems. The configuration check runs first; the selected backend (codex or llamacpp) is probed only when the configuration is complete. A 503 answers status not_ready, as HiveCommon readiness does.', responses: { '200': jsonResponse('Configured runtime ready', ReadyBody), '503': jsonResponse('Runtime dependency unavailable', ReadyBody) } } },
+      '/health/ready': { get: { operationId: 'getReadiness', description: 'HiveCommon readiness body plus problems. The configuration check runs first; the selected backend (codex or llamacpp) is probed only when the configuration is complete. A 503 answers status not_ready, as HiveCommon readiness does. No token is needed for the status; checks and problems are filled only for a request that carries the management bearer token, and are empty otherwise.', responses: { '200': jsonResponse('Configured runtime ready', ReadyBody), '503': jsonResponse('Runtime dependency unavailable', ReadyBody) } } },
       '/a2a/rest/extendedAgentCard': { get: { operationId: 'a2aGetExtendedAgentCard', description: 'Authenticated A2A v1 extended Agent Card on the separate A2A listener.', servers: a2aServer, security: [{ bearerAuth: [] }], parameters: [a2aVersion], responses: a2aResult } },
       '/a2a/rest/message:send': { post: { operationId: 'a2aSendMessage', description: 'Canonical A2A v1 HTTP+JSON send operation on the separate A2A listener.', servers: a2aServer, security: [{ bearerAuth: [] }], parameters: [a2aVersion], requestBody: a2aBody, responses: a2aResult } },
       '/a2a/rest/message:stream': { post: { operationId: 'a2aStreamMessage', description: 'Canonical A2A v1 HTTP+JSON streaming send.', servers: a2aServer, security: [{ bearerAuth: [] }], parameters: [a2aVersion], requestBody: a2aBody, responses: { ...a2aResult, '200': { description: 'A2A task/status/artifact SSE events', content: { 'text/event-stream': { schema: { type: 'string' } } } } } } },
@@ -304,7 +316,17 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   // Every request runs in a HiveCommon request context: x-request-id is accepted or generated and
   // echoed, traceparent is continued, and the API's log lines carry requestId and traceId.
   app.use('*', requestContext());
+  // After POST /api/v1/credentials/management/reload the replaced token stays valid until its overlap ends.
+  let previousApiToken: { value: string; until: number } | undefined;
   const health = { service: 'ardent', version: ARDENT_VERSION } as const;
+  /** Whether the request carries the management token in use, or the one a rotation replaced within its overlap. */
+  const managementAuthorized = (c: Context): boolean => {
+    const expected = env[apiTokenEnv];
+    // Only `Authorization: Bearer <token>` (scheme case-insensitive) authenticates; a bare token does not.
+    const supplied = readBearerToken(c.req.header('Authorization')) ?? '';
+    const previous = previousApiToken && Date.now() < previousApiToken.until ? previousApiToken.value : undefined;
+    return Boolean((expected && authEqual(supplied, expected)) || (previous && supplied && authEqual(supplied, previous)));
+  };
   app.get('/health/live', c => c.json(liveness(health).body));
   app.get('/health/ready', async c => {
     // Advisory notices (such as a deprecated key) never make a profile unready.
@@ -328,19 +350,16 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
     const result = await readiness({ ...health, checks });
     for (const [name, report] of Object.entries(result.body.checks))
       if (report.status === 'down' && report.error === 'timeout' && name !== 'configuration') problems.push(`${name} readiness check timed out`);
+    // Readiness needs no token, so a caller without one learns only whether the profile can serve:
+    // the check results and the problems (configuration keys, backend errors) need the management token.
+    if (!managementAuthorized(c)) return c.json({ status: problems.length ? 'not_ready' as const : 'ready' as const, service: result.body.service,
+      version: result.body.version, time: result.body.time, checks: {}, problems: [] }, problems.length ? 503 : 200);
     // The HiveCommon readiness body, plus `problems`; a 503 answers `not_ready`, the HiveCommon word for a service that cannot serve.
     return c.json({ ...result.body, status: problems.length ? 'not_ready' : 'ready', problems }, problems.length ? 503 : 200);
   });
   app.get('/openapi.json', c => c.json(ardentOpenApi()));
-  // After POST /api/v1/credentials/management/reload the replaced token stays valid until its overlap ends.
-  let previousApiToken: { value: string; until: number } | undefined;
   app.use('/api/v1/*', async (c, next) => {
-    const expected = env[apiTokenEnv];
-    // Only `Authorization: Bearer <token>` (scheme case-insensitive) authenticates; a bare token does not.
-    const supplied = readBearerToken(c.req.header('Authorization')) ?? '';
-    const previous = previousApiToken && Date.now() < previousApiToken.until ? previousApiToken.value : undefined;
-    if (!((expected && authEqual(supplied, expected)) || (previous && supplied && authEqual(supplied, previous))))
-      return c.json({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } }, 401);
+    if (!managementAuthorized(c)) return c.json({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } }, 401);
     return next();
   });
   // Plugin routes have their own limit of the same size (src/plugin-http.ts).
@@ -359,13 +378,27 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   app.get('/api/v1/profile', c => c.json({ profile: runtime.config.profile, name: runtime.config.name, product: runtime.config.product, timezone: runtime.config.timezone, path: runtime.profileDir }));
   app.get('/api/v1/config', c => c.json({ revision: current.revision, text: current.text }));
   app.get('/api/v1/config/schema', c => c.json(toJsonSchema(ConfigSchema)));
+  // A configuration that arrives through this API may not point a credential field at another
+  // purpose's variable or the Codex command at an arbitrary program (src/config-policy.ts). It is
+  // compared with what the profile already has: the saved file, as last read, and the running one.
+  const assertConfigWritable = async (text: string): Promise<ReturnType<typeof parseConfig>> => {
+    const next = parseConfig(text);
+    const saved = await loadConfig(runtime.profileDir).then(found => found.config, () => current.config);
+    const baselines = [saved, current.config, runtime.config];
+    const problems = configWriteProblems(next, baselines);
+    const command = codexCommandChanged(next, baselines) ? await codexCommandWriteProblem(next.providers.codex.command) : undefined;
+    if (command) problems.push(command);
+    if (problems.length) throw invalidRequest(`Invalid Ardent config: ${problems.join('; ')}`);
+    return next;
+  };
   app.post('/api/v1/config/validate', async c => {
     const input = parseJson(await readBody(c), z.object({ text: z.string().min(1).max(200000) }).strict());
-    const config = parseConfig(input.text);
+    const config = await assertConfigWritable(input.text);
     return c.json({ valid: true, profile: config.profile, runtime_problems: runtimeProblems(config, env) });
   });
   app.put('/api/v1/config', async c => {
     const edit = parseJson(await readBody(c), ConfigEdit);
+    await assertConfigWritable(edit.text);
     const revision = await saveConfig(runtime.profileDir, edit.text, edit.revision);
     current = await loadConfig(runtime.profileDir);
     return c.json({ revision, activation_required: true });
@@ -432,10 +465,11 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   app.get('/api/v1/peers/config', async c => c.json(await readPeersConfig(runtime.profileDir, runtime.config)));
   app.post('/api/v1/peers/validate', async c => {
     const input = parseJson(await readBody(c), z.object({ text: z.string().min(1).max(200000) }).strict());
-    return c.json({ valid: true, peers: parsePeersConfig(input.text).length });
+    return c.json({ valid: true, peers: (await assertPeersWritable(runtime.profileDir, [current.config, runtime.config], input.text)).length });
   });
   app.put('/api/v1/peers/config', async c => {
     const input = parseJson(await readBody(c), ConfigEdit);
+    await assertPeersWritable(runtime.profileDir, [current.config, runtime.config], input.text);
     return c.json({ revision: await savePeersConfig(runtime.profileDir, runtime.config, input.text, input.revision), activation_required: true });
   });
   app.post('/api/v1/peers/:id/test', async c => {
@@ -527,7 +561,7 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
       if (!file) return unreadable(c);
       const value = file[apiTokenEnv];
       if (!value || !ManagementToken.safeParse(value).success)
-        return c.json({ error: { code: 'INVALID_CREDENTIAL', message: `${apiTokenEnv} is missing, shorter than 16 characters or not a single token in the profile environment file` } }, 422);
+        return c.json({ error: { code: 'INVALID_CREDENTIAL', message: `${apiTokenEnv} is missing, shorter than ${MANAGEMENT_TOKEN_MIN_LENGTH} characters or not a single token in the profile environment file` } }, 422);
       const prior = env[apiTokenEnv];
       const changed = prior !== value;
       if (changed) {

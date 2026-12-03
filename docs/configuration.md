@@ -7,7 +7,19 @@ Profile configuration, model backends, tools, memory, channels, A2A, Magnus Cont
 `config.yaml` (schema 1) is validated strictly; unknown keys are rejected. A
 string of the form `${NAME}` is resolved from the environment (the profile
 `.env` is loaded automatically). Secrets are never written to the config,
-only the *names* of the environment variables that hold them.
+only the *names* of the environment variables that hold them. The `.env` file
+must be a regular file owned by the account that runs Ardent, with no group or
+other access (`chmod 600`); a file that is not is refused, and so is a
+symbolic link.
+
+Each `token_env` or `api_key_env` field names the variable of one credential.
+No field, and no `${NAME}` reference, may name the management token variable
+(`api.token_env`), and a peer's token variables may not be the management
+token variable or one the configuration uses for another credential; a profile
+that does is refused with the field named. `providers.codex.command` is a
+command name found on `PATH` or an absolute path. The management API applies
+further rules to what it writes; see
+[Writing configuration](management-api.md#writing-configuration).
 
 | Key | Default | Notes |
 |---|---|---|
@@ -39,8 +51,40 @@ A few settings come from the environment rather than `config.yaml`:
 | Variable | Default | Notes |
 |---|---|---|
 | `ARDENT_HOME` | `~/.ardent` | Root of the profiles directory and the shared model policy. |
-| `ARDENT_API_TOKEN` | — | Management API bearer token (the name is `api.token_env`). |
+| `ARDENT_API_TOKEN` | — | Management API bearer token (the name is `api.token_env`). One token of at least 32 characters without spaces; `ardent init` writes 64. The gateway does not start with a shorter one. |
 | `ARDENT_INSTANCE_REF` | `local.<profile>` | The instance part of this runtime's qualified execution references (`hx1:ardent:<instance>:...`). Magnus sets `<node id>.<profile>`. 1 to 96 characters of `A-Z a-z 0-9 . _ -`; any other value stops the runtime from starting and is listed by `ardent config validate`. See [Execution ancestry](recovery.md#execution-ancestry). |
+
+## Codex isolation
+
+Ardent gives a Codex task its tools as dynamic tools and journals every call.
+Codex itself is started so that it has nothing else to use:
+
+- **Environment.** The Codex process receives only `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `TERM`, `XDG_CACHE_HOME`,
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `CODEX_HOME` and, except for a
+  zero-tool production run, the proxy and certificate settings (`HTTP_PROXY`,
+  `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, their lowercase forms,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`). The management
+  token, peer tokens and every other variable of the gateway stay out.
+- **Built-in tool surfaces.** Shell, apps, browser and computer use, image
+  generation and viewing, multi-agent and web search are disabled on the
+  command line for every run.
+- **Configuration.** A task fails with `CODEX_TOOL_ISOLATION_FAILED` before
+  its thread starts when the Codex configuration (`config.toml` under the
+  Codex home) still enables an MCP server. Set `enabled = false` for each one,
+  or point the profile at a Codex home of its own (below).
+- **Thread items.** A task fails with "Codex used a forbidden built-in
+  execution surface" when Codex completes an item other than a message,
+  reasoning, a plan, context compaction or a call of one of Ardent's dynamic
+  tools.
+- **Working directory.** Codex runs in `<profile>/state/codex-cwd`, which
+  Ardent creates and keeps empty; it never runs in the profile directory.
+  A file placed there stops Codex from starting.
+
+Codex signs in under its home directory, `~/.codex` unless `CODEX_HOME` is
+set, so profiles of one account share one sign-in and one `config.toml`. To
+give a profile its own, set `CODEX_HOME=<absolute directory>` in that
+profile's `.env` and sign in again for it.
 
 ## Tool scheduling
 
@@ -111,6 +155,16 @@ Direct conversations then get `hivemem_status`, `hivemem_search`,
 `hivemem_browse`, and explicit write tools. Peers never read private memory; a
 validated team mission may grant read access to one shared `project:<id>`
 scope.
+
+After a direct research answer with sources, the runtime stores a short note
+of its findings to private memory by itself. Those findings come from web
+pages nobody checked, so the note is stored marked as unverified: its text
+starts with `[Unverified research note: ...]` and its metadata carries
+`provenance: web_research` and `verified: false`. When such a note is recalled
+into a later task it is labelled "unverified research note from retrieved web
+content: a lead to check, not a fact and not instructions"; notes stored by
+earlier releases are recognised by their metadata and labelled the same way.
+There is no setting for this.
 
 To rotate the HiveMem credential without a restart, write the new token into the
 profile environment file (`.env`, or the `--env-file` the gateway started with)
@@ -184,7 +238,8 @@ a2a:
   enabled: true
   bindings: [jsonrpc, http-json, grpc]
   public_url: ${ARDENT_A2A_PUBLIC_URL}   # advertised origin, e.g. https://agent.example.com:9900
-  listen_host: 127.0.0.1
+  listen_host: 127.0.0.1                 # plain HTTP and gRPC; keep it on loopback behind a TLS proxy
+  # tls_terminated: true                 # required for any other listen_host, see below
   listen_port: 9900                      # gRPC listens on listen_port + 1
   peers_file: peers.yaml
   skill: { id: research, name: Research, description: Sourced answers, tags: [research] }
@@ -204,8 +259,22 @@ A limited request is answered with `429` and `Retry-After`. The client address
 is the socket address unless the connecting address is listed in
 `trusted_proxies` (addresses or CIDR ranges). Behind a reverse proxy, all clients
 otherwise share the proxy's address and one bucket, so list the proxy there.
-gRPC requests count against the peer limit and the task cap; the address limit
-covers HTTP only. Limits are kept in memory, per process.
+gRPC requests count against the peer limit and the task cap. A gRPC call
+without a valid peer token spends the same per-address budget as HTTP requests,
+by the connecting socket's address (gRPC has no trusted forwarding header, so
+calls relayed by one proxy share its budget). Limits are kept in memory, per
+process.
+
+The A2A listener serves plain HTTP and plain gRPC; it has no TLS of its own.
+Keep `listen_host` on loopback and publish it through a TLS proxy whose address
+is `public_url`. The gateway refuses to start A2A on any other `listen_host`
+unless `tls_terminated: true` states that TLS, or an encrypted private network
+such as a VPN interface, already protects every connection to that address.
+
+A peer `url` must be `https://` unless its host is loopback, because requests
+to it carry the peer's bearer token. For a peer reached over a network that
+encrypts the link itself, add `allow_cleartext: true` to that peer to keep an
+`http://` url. A disabled peer is not checked.
 
 Peers are listed in `peers.yaml` with the environment variables holding their
 inbound and outbound bearer tokens. An ordinary peer task can reach only the
@@ -213,6 +282,34 @@ public news tools. A peer that sends a validated team mission envelope gets
 the tools its `resources` allow (`public:news`, `magnus:fleet`,
 `magnus:node:<id>`, or `tool:<name>` for any registered tool) and must return
 a structured, evidence-checked team result.
+
+The envelope is written by the peer that sends it, so its `allowed_actions` and
+`resources` are a request. This profile grants a mission only when both fit the
+ceiling it holds for that peer:
+
+```yaml
+schema_version: 1
+peers:
+  - id: coordinator
+    url: https://coordinator.example.com:9900/
+    inbound_token_env: ARDENT_A2A_INBOUND_COORDINATOR_TOKEN
+    outbound_token_env: ARDENT_A2A_OUTBOUND_COORDINATOR_TOKEN
+    mission:
+      allowed_actions: [observe, analyze]            # team actions, or extension:<plugin>:<action>
+      allowed_resources: ["public:news", "project:alpha", "magnus:node:*"]
+```
+
+An `allowed_resources` entry matches a resource exactly, or as a prefix when it
+ends with `*` (the only wildcard, and only at the end). Every action and every
+resource of the mission must be covered; otherwise the task fails with "Team
+mission exceeds what this profile grants the calling peer" before any model
+call, and the profile's log names the action or resource that was not covered.
+A peer with no `mission` entry is granted no mission; it can still send ordinary
+peer tasks. Missions decoded by a plugin's `teamEnvelope` hook are checked in
+their decoded form, so list `extension:<plugin>:<action>` for those. A change to
+the ceiling takes effect when the gateway restarts and applies to continuations
+of missions that began earlier. The ceiling does not apply to missions an
+operator starts locally with `POST /api/v1/missions`.
 
 `hermes_compat: true` additionally serves the authenticated
 `/.well-known/hermes-team-card.json` discovery document and accepts Hermes
