@@ -84,6 +84,23 @@ describe('example CLI: submit, follow, download', () => {
     await ardentClient.tasks.follow(task.id, { after: seen[2]!.sequence, onEvent: event => { tail.push(event.sequence); } });
     expect(tail).toEqual(seen.slice(3).map(event => event.sequence));
   }, 20_000);
+
+  it('ends the follow with the error a handler threw, delivers nothing after it, and resumes from the event before', async () => {
+    const server = await ardent({ size: 1024 });
+    const ardentClient = client(server.url);
+    const accepted = await ardentClient.tasks.submit({ prompt: 'Write the report', idempotencyKey: 'report-handler' });
+    expect(await waitFor(ardentClient, accepted.task_id)).toBe('completed');
+    const journal = (await ardentClient.tasks.events(accepted.task_id)).map(event => event.sequence);
+    expect(journal.length).toBeGreaterThan(2);
+    const seen: number[] = [];
+    const failure = new Error('handler failed');
+    await expect(ardentClient.tasks.follow(accepted.task_id, { onEvent: event => { if (seen.length === 2) throw failure; seen.push(event.sequence); } })).rejects.toBe(failure);
+    expect(seen).toEqual(journal.slice(0, 2));
+    // The event the handler refused is delivered again by a follow from the last handled sequence.
+    const rest: number[] = [];
+    await ardentClient.tasks.follow(accepted.task_id, { after: seen[1]!, onEvent: event => { rest.push(event.sequence); } });
+    expect(rest).toEqual(journal.slice(2));
+  }, 20_000);
 });
 
 describe('artifact downloads', () => {

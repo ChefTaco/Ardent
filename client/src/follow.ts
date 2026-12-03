@@ -1,4 +1,4 @@
-import { followSse, SseStatusError } from '@hivemagnus/hive-common/sse';
+import { followSse, SseEventTooLargeError, SseHandlerError, SseStatusError } from '@hivemagnus/hive-common/sse';
 import { anySignal, isRecord, type Connection } from './transport.js';
 import { ArdentClientError, NotFoundError, TransportError } from './errors.js';
 import type { TaskEvent, TaskText } from './types.js';
@@ -32,10 +32,17 @@ function isTaskEvent(value: Record<string, unknown>): value is Record<string, un
 }
 
 /**
+ * The largest single stream event read. A journal event carries a whole tool result, so the
+ * bound is well above the 1 MiB the SSE helper applies by default.
+ */
+const MAX_TASK_EVENT_BYTES = 16 * 1024 * 1024;
+
+/**
  * Follow a task's event stream until `task.done`. Ardent closes a stream after 60 seconds
  * and a network may drop it; both reconnect from the last event sequence (`after` and
  * `Last-Event-ID`), so no journaled event is lost or repeated. Resolves with the task's state
- * in `task.done`.
+ * in `task.done`. Rejects with the error an `onEvent` or `onText` handler threw, without
+ * delivering later events.
  */
 export async function followTask(connection: Connection, id: string, options: FollowOptions): Promise<{ id: string; state: string }> {
   const signal = anySignal(connection.signal, options.signal);
@@ -49,6 +56,7 @@ export async function followTask(connection: Connection, id: string, options: Fo
         headers: async () => { const headers = await connection.headers(refresh); refresh = false; return headers; },
         ...(cursor !== undefined ? { after: cursor } : {}),
         cursorParam: 'after',
+        maxEventBytes: MAX_TASK_EVENT_BYTES,
         ...(signal ? { signal } : {}),
         policy: connection.retryPolicy,
         // A permanent refusal keeps its mapped error (the SSE helper only reports the status).
@@ -79,6 +87,11 @@ export async function followTask(connection: Connection, id: string, options: Fo
       return { id, state: done['state'] };
     } catch (error: unknown) {
       if (signal?.aborted) throw error;
+      // A handler that threw ends the follow with its own error: the event was not handled, and a
+      // new follow `after` the last handled sequence gets it again.
+      if (error instanceof SseHandlerError) throw error.cause instanceof Error ? error.cause : error;
+      if (error instanceof SseEventTooLargeError)
+        throw new TransportError('invalid_response', `The task stream sent an event larger than ${MAX_TASK_EVENT_BYTES} bytes`, { status: 502, cause: error });
       if (error instanceof SseStatusError) {
         if (error.status === 401 && !refreshed) { refreshed = true; refresh = true; continue; }
         throw refusal ?? new ArdentClientError('stream_refused', error.message, { status: error.status });
