@@ -142,7 +142,7 @@ describe('health and providers', () => {
     const live = await app.request('/health/live');
     expect(live.status).toBe(200);
     expect(await live.json()).toMatchObject({ status: 'live', service: 'ardent', version: expect.any(String), time: expect.any(String) });
-    const ready = await app.request('/health/ready');
+    const ready = await app.request('/health/ready', { headers });
     expect(ready.status).toBe(503);
     const readyBody = await ready.json() as { status: string; service: string; problems: string[]; checks: Record<string, { status: string }> };
     expect(readyBody).toMatchObject({ status: 'not_ready', service: 'ardent', checks: { configuration: { status: 'down' } } });
@@ -166,7 +166,7 @@ describe('health and providers', () => {
     const codexProfile = await profile(config => { config.execution.backend = 'codex'; config.providers.codex.command = codex; config.providers.codex.model = 'fixture'; config.a2a.enabled = false; },
       { ARDENT_FIXTURE_RPC_FILE: `${rpc}.codex` });
     const codexApp = createArdentApi(codexProfile.runtime, codexProfile.loaded, codexProfile.env);
-    const codexReady = await codexApp.request('/health/ready');
+    const codexReady = await codexApp.request('/health/ready', { headers });
     expect(await codexReady.json()).toMatchObject({ problems: [] });
     expect(codexReady.status).toBe(200);
     expect(await (await codexApp.request('/api/v1/providers', { headers })).json()).toMatchObject({ selected: 'codex', codex: { auth_mode: 'chatgpt' } });

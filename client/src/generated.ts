@@ -27,7 +27,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description HiveCommon readiness body plus problems. The configuration check runs first; the selected backend (codex or llamacpp) is probed only when the configuration is complete. A 503 answers status not_ready, as HiveCommon readiness does. */
+        /** @description HiveCommon readiness body plus problems. The configuration check runs first; the selected backend (codex or llamacpp) is probed only when the configuration is complete. A 503 answers status not_ready, as HiveCommon readiness does. No token is needed for the status; checks and problems are filled only for a request that carries the management bearer token, and are empty otherwise. */
         get: operations["getReadiness"];
         put?: never;
         post?: never;

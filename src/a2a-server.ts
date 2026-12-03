@@ -29,6 +29,9 @@ export function agentCardProvider(config: ArdentConfig): { organization: string;
   return config.a2a.provider ?? { ...DEFAULT_AGENT_CARD_PROVIDER };
 }
 
+/** The version the unauthenticated Agent Card states: the major version, which is all a peer needs before it authenticates. */
+export function publicAgentCardVersion(version: string = ARDENT_VERSION): string { return version.split('.')[0] ?? version; }
+
 export function artifactTransferExtension(maxBytes: number) {
   return { uri: ARTIFACT_TRANSFER_V2_URN, description: 'Resumable artifact transfer over HTTP Range with SHA-256 verification and renditions',
     required: false, params: { max_bytes: maxBytes, range: true, renditions: true } };
@@ -103,7 +106,9 @@ export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentCon
     description: teamCard?.description ?? skill.description,
     supportedInterfaces: interfaces,
     provider: agentCardProvider(config),
-    version: ARDENT_VERSION,
+    // The public card is served without authentication: it names the major version only.
+    // An authenticated peer reads the exact one from the extended card and the team card.
+    version: publicAgentCardVersion(),
     capabilities: { streaming: true, pushNotifications: true, extendedAgentCard: true, extensions: [artifactTransferExtension(config.artifacts.max_bytes)] },
     securitySchemes: { Bearer: { scheme: { $case: 'httpAuthSecurityScheme', value: { description: 'Peer bearer token', scheme: 'bearer', bearerFormat: '' } } } },
     securityRequirements: bearerRequirement,
@@ -140,6 +145,7 @@ export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentCon
     if (!context.user?.isAuthenticated || !peerId || !peers.some(peer => peer.id === peerId && peer.enabled)) throw new Error('Authenticated configured peer required');
     return {
       ...card,
+      version: ARDENT_VERSION,
       description: `${card.description}. Authenticated peer ${peerId} may submit bounded ${config.profile} tasks.`,
       skills: [...card.skills, { id: `${config.profile}-team-result`, name: 'Validated team result', description: 'Return a mission-bound specialist result for an authenticated team envelope', tags: ['team', config.profile], examples: ['Return a scoped result with evidence'], inputModes: ['text/plain', 'application/json'], outputModes: ['application/json'], securityRequirements: bearerRequirement }]
     };
@@ -238,7 +244,7 @@ export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentCon
   });
   app.use(`/${AGENT_CARD_PATH}`, legacyAgentCardRouter({ agentCardProvider: handler }));
   if (teamCard) app.get('/.well-known/hermes-team-card.json', requirePeer('Authenticated configured peer required'), peerLimit, (_req, res) => {
-    const encoded: unknown = AgentCard.toJSON(card);
+    const encoded: unknown = AgentCard.toJSON({ ...card, version: ARDENT_VERSION });
     if (!encoded || typeof encoded !== 'object' || Array.isArray(encoded)) throw new Error('A2A Agent Card encoding failed');
     res.set('Cache-Control', 'private, no-store').json({ ...encoded, ...freshHermesTeamCard(teamCard) });
   });

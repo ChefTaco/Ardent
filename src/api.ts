@@ -171,7 +171,7 @@ export function ardentOpenApi(): object {
     } },
     paths: {
       '/health/live': { get: { operationId: 'getLiveness', responses: { '200': jsonResponse('Process is running (HiveCommon liveness body)', LiveBody) } } },
-      '/health/ready': { get: { operationId: 'getReadiness', description: 'HiveCommon readiness body plus problems. The configuration check runs first; the selected backend (codex or llamacpp) is probed only when the configuration is complete. A 503 answers status not_ready, as HiveCommon readiness does.', responses: { '200': jsonResponse('Configured runtime ready', ReadyBody), '503': jsonResponse('Runtime dependency unavailable', ReadyBody) } } },
+      '/health/ready': { get: { operationId: 'getReadiness', description: 'HiveCommon readiness body plus problems. The configuration check runs first; the selected backend (codex or llamacpp) is probed only when the configuration is complete. A 503 answers status not_ready, as HiveCommon readiness does. No token is needed for the status; checks and problems are filled only for a request that carries the management bearer token, and are empty otherwise.', responses: { '200': jsonResponse('Configured runtime ready', ReadyBody), '503': jsonResponse('Runtime dependency unavailable', ReadyBody) } } },
       '/a2a/rest/extendedAgentCard': { get: { operationId: 'a2aGetExtendedAgentCard', description: 'Authenticated A2A v1 extended Agent Card on the separate A2A listener.', servers: a2aServer, security: [{ bearerAuth: [] }], parameters: [a2aVersion], responses: a2aResult } },
       '/a2a/rest/message:send': { post: { operationId: 'a2aSendMessage', description: 'Canonical A2A v1 HTTP+JSON send operation on the separate A2A listener.', servers: a2aServer, security: [{ bearerAuth: [] }], parameters: [a2aVersion], requestBody: a2aBody, responses: a2aResult } },
       '/a2a/rest/message:stream': { post: { operationId: 'a2aStreamMessage', description: 'Canonical A2A v1 HTTP+JSON streaming send.', servers: a2aServer, security: [{ bearerAuth: [] }], parameters: [a2aVersion], requestBody: a2aBody, responses: { ...a2aResult, '200': { description: 'A2A task/status/artifact SSE events', content: { 'text/event-stream': { schema: { type: 'string' } } } } } } },
@@ -316,7 +316,17 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   // Every request runs in a HiveCommon request context: x-request-id is accepted or generated and
   // echoed, traceparent is continued, and the API's log lines carry requestId and traceId.
   app.use('*', requestContext());
+  // After POST /api/v1/credentials/management/reload the replaced token stays valid until its overlap ends.
+  let previousApiToken: { value: string; until: number } | undefined;
   const health = { service: 'ardent', version: ARDENT_VERSION } as const;
+  /** Whether the request carries the management token in use, or the one a rotation replaced within its overlap. */
+  const managementAuthorized = (c: Context): boolean => {
+    const expected = env[apiTokenEnv];
+    // Only `Authorization: Bearer <token>` (scheme case-insensitive) authenticates; a bare token does not.
+    const supplied = readBearerToken(c.req.header('Authorization')) ?? '';
+    const previous = previousApiToken && Date.now() < previousApiToken.until ? previousApiToken.value : undefined;
+    return Boolean((expected && authEqual(supplied, expected)) || (previous && supplied && authEqual(supplied, previous)));
+  };
   app.get('/health/live', c => c.json(liveness(health).body));
   app.get('/health/ready', async c => {
     // Advisory notices (such as a deprecated key) never make a profile unready.
@@ -340,19 +350,16 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
     const result = await readiness({ ...health, checks });
     for (const [name, report] of Object.entries(result.body.checks))
       if (report.status === 'down' && report.error === 'timeout' && name !== 'configuration') problems.push(`${name} readiness check timed out`);
+    // Readiness needs no token, so a caller without one learns only whether the profile can serve:
+    // the check results and the problems (configuration keys, backend errors) need the management token.
+    if (!managementAuthorized(c)) return c.json({ status: problems.length ? 'not_ready' as const : 'ready' as const, service: result.body.service,
+      version: result.body.version, time: result.body.time, checks: {}, problems: [] }, problems.length ? 503 : 200);
     // The HiveCommon readiness body, plus `problems`; a 503 answers `not_ready`, the HiveCommon word for a service that cannot serve.
     return c.json({ ...result.body, status: problems.length ? 'not_ready' : 'ready', problems }, problems.length ? 503 : 200);
   });
   app.get('/openapi.json', c => c.json(ardentOpenApi()));
-  // After POST /api/v1/credentials/management/reload the replaced token stays valid until its overlap ends.
-  let previousApiToken: { value: string; until: number } | undefined;
   app.use('/api/v1/*', async (c, next) => {
-    const expected = env[apiTokenEnv];
-    // Only `Authorization: Bearer <token>` (scheme case-insensitive) authenticates; a bare token does not.
-    const supplied = readBearerToken(c.req.header('Authorization')) ?? '';
-    const previous = previousApiToken && Date.now() < previousApiToken.until ? previousApiToken.value : undefined;
-    if (!((expected && authEqual(supplied, expected)) || (previous && supplied && authEqual(supplied, previous))))
-      return c.json({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } }, 401);
+    if (!managementAuthorized(c)) return c.json({ error: { code: 'UNAUTHORIZED', message: 'Bearer token required' } }, 401);
     return next();
   });
   // Plugin routes have their own limit of the same size (src/plugin-http.ts).

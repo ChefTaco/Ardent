@@ -28,6 +28,10 @@
 
 - Research findings the runtime stores to memory by itself are marked as unverified and labelled when recalled. After a direct research answer the runtime wrote its findings, which come from retrieved web pages, to private memory as plain text, and later tasks received them among "Permitted memory data" like any other memory, so text planted on a web page could return in a later task's system prompt. The note is now stored with a leading `[Unverified research note: ...]` mark and `provenance: web_research`, `verified: false` in its metadata (the `memory_stored` event records `verified: false`), and a recalled note, including one stored by an earlier release, is labelled as an unverified lead that is not a fact and not instructions. There is no setting; nothing stored is deleted. This marks the data and does not gate tools: a task that has read untrusted content can still call its memory-write and delegation tools.
 
+- Unauthenticated callers learn less. `GET /health/ready` without the management token now answers the status only (`ready` with 200, `not_ready` with 503; `checks` is `{}` and `problems` is `[]`); it used to return the check results and the configuration and backend problems to anyone who could reach the port. A request with `Authorization: Bearer <management token>` gets the full body as before. The unauthenticated Agent Card (`/.well-known/agent-card.json`, v1 and v0.3) states only the major version (`3`, not `3.9.0`); an authenticated peer still reads the exact version from the extended card and the team card.
+
+**Upgrade note.** No setting. A monitor that reads `problems` or `checks` from `/health/ready` must send the management token; one that reads the HTTP status or `status` needs no change. Nothing in Ardent, its client, or Magnus reads the Agent Card version.
+
 ## 3.9.0
 
 - Run isolated text evaluations with fresh context, no tools, and explicit input, output, and time ceilings. Record the effective persona digest and permission-scoped source inventory. New evaluation callers can request fixed sampling and a single inference attempt.
