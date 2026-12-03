@@ -69,10 +69,22 @@ Codex itself is started so that it has nothing else to use:
 - **Built-in tool surfaces.** Shell, apps, browser and computer use, image
   generation and viewing, multi-agent and web search are disabled on the
   command line for every run.
+- **Plugins.** Codex plugins are switched off for every run
+  (`features.plugins`, `features.remote_plugin` and
+  `features.skill_mcp_dependency_install` set to `false`). A plugin is
+  installed for the signed-in account, is cached under the Codex home and
+  brings its own MCP servers and skills; none of it appears in `config.toml`,
+  and it follows the account to every Codex home.
 - **Configuration.** A task fails with `CODEX_TOOL_ISOLATION_FAILED` before
   its thread starts when the Codex configuration (`config.toml` under the
   Codex home) still enables an MCP server. Set `enabled = false` for each one,
   or point the profile at a Codex home of its own (below).
+- **MCP servers the CLI reports.** Before a thread starts, Ardent also asks
+  the CLI which MCP servers it would connect (`mcpServerStatus/list`), which
+  includes servers a plugin provides. A task fails with
+  `CODEX_TOOL_ISOLATION_FAILED` when one is listed that is not switched off,
+  and when the CLI does not answer the request, because the run cannot then
+  be shown to have none. The message names the server and its plugin.
 - **Thread items.** A task fails with "Codex used a forbidden built-in
   execution surface" when Codex completes an item other than a message,
   reasoning, a plan, context compaction or a call of one of Ardent's dynamic

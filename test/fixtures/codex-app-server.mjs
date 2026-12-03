@@ -49,6 +49,16 @@ rl.on('line', line => {
   }
   // ARDENT_FIXTURE_MCP_SERVERS: the mcp_servers table config/read reports (default none).
   else if (message.method === 'config/read') send({ id: message.id, result: { config: { mcp_servers: process.env.ARDENT_FIXTURE_MCP_SERVERS ? JSON.parse(process.env.ARDENT_FIXTURE_MCP_SERVERS) : {}, features: Object.fromEntries(['apps','browser_use','browser_use_external','browser_use_full_cdp_access','computer_use','image_generation','in_app_browser','multi_agent','multi_agent_v2','view_image'].map(key => [key,false])) } } });
+  // ARDENT_FIXTURE_MCP_STATUS: the servers mcpServerStatus/list reports (default none), as [{ name, pluginId?, runtimeStatus? }];
+  // more than two are returned in pages of two. ARDENT_FIXTURE_MCP_STATUS_UNSUPPORTED: the CLI does not know the request.
+  else if (message.method === 'mcpServerStatus/list') {
+    if (process.env.ARDENT_FIXTURE_MCP_STATUS_UNSUPPORTED) send({ id: message.id, error: { code: -32601, message: 'Method not found' } });
+    else {
+      const servers = process.env.ARDENT_FIXTURE_MCP_STATUS ? JSON.parse(process.env.ARDENT_FIXTURE_MCP_STATUS) : [];
+      const start = Number(message.params?.cursor ?? 0);
+      send({ id: message.id, result: { data: servers.slice(start, start + 2), nextCursor: start + 2 < servers.length ? String(start + 2) : null } });
+    }
+  }
   else if (message.method === 'model/list') send({ id: message.id, result: { data: [{ model: 'gpt-6.1-sol', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }] }], nextCursor: null } });
   else if (message.method === 'thread/read' && process.env.ARDENT_FIXTURE_THREAD_READ_FILE) send({ id: message.id, result: JSON.parse(readFileSync(process.env.ARDENT_FIXTURE_THREAD_READ_FILE,'utf8')) });
   else if (message.method === 'thread/read' && message.params?.includeTurns) {

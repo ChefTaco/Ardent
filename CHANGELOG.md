@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Codex plugins no longer reach a Codex run. The Codex CLI installs plugins for the signed-in account and caches them under the Codex home; a plugin brings its own MCP servers and skills, and none of it appears in `config.toml`. Ardent's isolation checked only the MCP servers that `config/read` lists, so an ordinary task on an account with such a plugin had Codex start the plugin's MCP server (in one observed case through `npx -y`, which downloads and runs the newest release of an npm package on the agent's host) and offer its tools to the model. A call of such a tool failed the task as a forbidden surface only after the call had run. Now: (1) every Codex process is started with `features.plugins`, `features.remote_plugin` and `features.skill_mcp_dependency_install` set to `false`; (2) before a thread starts, Ardent asks the CLI which MCP servers it would connect (`mcpServerStatus/list`, which includes plugin-provided servers) and fails the task with `CODEX_TOOL_ISOLATION_FAILED`, naming the server and its plugin, when one is listed that is not switched off. The task also fails when the CLI does not answer that request. Zero-tool production runs apply the same check under `CODEX_PRODUCTION_TOOL_ISOLATION_FAILED`. See [Codex isolation](docs/configuration.md#codex-isolation).
+
+**Upgrade note.** No setting. A profile whose Codex CLI honours the three overrides needs nothing. If tasks fail with "Codex would start MCP servers that config.toml does not list", the CLI still loads a plugin: remove it for the account (`codex plugin remove <name>`) or update the CLI. If they fail with "the Codex CLI did not list its MCP servers", the installed CLI does not support `mcpServerStatus/list`: update it. An MCP server set to `enabled = false` in `config.toml` does not stop a task, as before. What this does not cover: skills and instructions a plugin adds are removed only by the plugin override, which is not verified separately.
+
 ## 3.10.0 - 2026-12-03
 
 Security release. Four of its changes can stop a profile, its team missions or its Codex tasks after the upgrade: the per-peer mission ceiling, the management token and `.env` checks, the A2A transport rules and Codex isolation. Read each **Upgrade note** below before upgrading a profile. Magnus must move its Ardent pin and regenerate its contract; the management OpenAPI document changes only in its version and the readiness description.

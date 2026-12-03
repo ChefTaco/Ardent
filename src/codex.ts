@@ -18,6 +18,9 @@ const RpcMessage = z.object({ method: z.string(), params: z.unknown().optional()
 export type CodexAuthMode = 'chatgpt' | 'api_key';
 const Account = z.object({ account: z.object({ type: z.string() }).passthrough().nullable(), requiresOpenaiAuth: z.boolean() });
 const Thread = z.object({ thread: z.object({ id: z.string().min(1) }).passthrough() });
+const McpServerStatusPage = z.object({ data: z.array(z.object({ name: z.string(), pluginId: z.string().nullable().optional(), runtimeStatus: z.string().nullable().optional() }).passthrough()),
+  nextCursor: z.string().nullable().optional() }).passthrough();
+export type CodexMcpServer = { name: string; pluginId: string | null; runtimeStatus: string | null };
 const Turn = z.object({ turn: z.object({ id: z.string().min(1) }).passthrough() });
 const ToolRequest = z.object({ threadId: z.string(), turnId: z.string(), callId: z.string(), namespace: z.string().nullable(), tool: z.string(), arguments: z.unknown().optional() });
 const Item = z.object({ threadId: z.string(), turnId: z.string(), item: z.object({ type: z.string(), text: z.string().optional(), phase: z.string().optional() }).passthrough() });
@@ -25,6 +28,19 @@ const TurnComplete = z.object({ threadId: z.string(), turn: z.object({ id: z.str
 const execFileAsync = promisify(execFile);
 /** Codex's own tool surfaces. Ardent hands a run its tools as dynamic tools, so every run starts with these off. */
 const disabledFeatures = ['apps', 'browser_use', 'browser_use_external', 'browser_use_full_cdp_access', 'computer_use', 'image_generation', 'in_app_browser', 'multi_agent', 'multi_agent_v2', 'view_image'];
+/**
+ * Codex plugins: packages the CLI installs for the signed-in account and caches under the Codex home.
+ * A plugin brings its own MCP servers (started as child processes, for example through `npx`) and
+ * skills, and none of it appears in `config.toml`. These are passed as configuration overrides
+ * (`-c features.<name>=false`), which a CLI that does not know a name ignores; it refuses to start
+ * on an unknown `--disable` name.
+ */
+const disabledPluginFeatures = ['plugins', 'remote_plugin', 'skill_mcp_dependency_install'];
+/** The arguments every App Server is started with. */
+export function codexAppServerArguments(): string[] {
+  return ['app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"',
+    ...disabledFeatures.flatMap(feature => ['--disable', feature]), ...disabledPluginFeatures.flatMap(feature => ['-c', `features.${feature}=false`])];
+}
 /** What a Codex process needs from the gateway environment. The gateway's own credentials are not among them. */
 const CODEX_ENVIRONMENT = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TZ', 'TERM', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'CODEX_HOME'];
 /** How an ordinary run reaches its provider through a proxy or a private certificate authority. Not passed to a zero-tool production run. */
@@ -126,7 +142,7 @@ export class CodexAppServer {
     if (!command || /\s/.test(command)) throw new Error('Codex command must be a single executable path');
     const childEnv = codexEnvironment(env, isolatedProduction);
     this.cwd = codexWorkingDirectory(profileDir);
-    this.child = spawn(command, ['app-server', '--stdio', '--disable', 'shell_tool', '--disable', 'unified_exec', '-c', 'web_search="disabled"', ...disabledFeatures.flatMap(feature => ['--disable', feature])], { cwd: this.cwd, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child = spawn(command, codexAppServerArguments(), { cwd: this.cwd, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     createInterface({ input: this.child.stdout }).on('line', line => this.#receive(line));
     this.child.stderr.resume(); // Drain diagnostics without copying potentially sensitive output into Ardent logs.
     this.child.stdin.on('error', () => { /* EPIPE after exit; the exit handler rejects pending requests. */ });
@@ -217,6 +233,22 @@ export class CodexAppServer {
     return z.object({ type: z.literal('chatgptDeviceCode'), loginId: z.string(), verificationUrl: z.string().url(), userCode: z.string() }).parse(response);
   }
   async cancelLogin(loginId: string): Promise<void> { await this.request('account/login/cancel', { loginId }); }
+  /**
+   * Every MCP server this App Server would connect a thread to, as the CLI itself reports them
+   * (`mcpServerStatus/list`): those of `config.toml` and those a plugin provides, which
+   * `config/read` does not show.
+   */
+  async mcpServers(): Promise<CodexMcpServer[]> {
+    const servers: CodexMcpServer[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const value = McpServerStatusPage.parse(await this.request('mcpServerStatus/list', cursor ? { cursor } : {}));
+      for (const item of value.data) servers.push({ name: item.name, pluginId: item.pluginId ?? null, runtimeStatus: item.runtimeStatus ?? null });
+      if (!value.nextCursor) return servers;
+      cursor = value.nextCursor;
+    }
+    throw new Error('Codex listed more MCP servers than can be checked');
+  }
   async startThread(params: unknown): Promise<string> { return Thread.parse(await this.request('thread/start', params, 30000)).thread.id; }
   async resumeThread(threadId: string): Promise<string> { return Thread.parse(await this.request('thread/resume', { threadId }, 30000)).thread.id; }
   async startTurn(params: unknown): Promise<string> { return Turn.parse(await this.request('turn/start', params, 30000)).turn.id; }
@@ -266,6 +298,21 @@ export class CodexHarnessBackend {
         if (Object.values(loaded.config.mcp_servers).some(server => server.enabled !== false) || disabledFeatures.some(feature => loaded.config.features[feature] !== false))
           throw new Error(isolatedProduction ? 'CODEX_PRODUCTION_TOOL_ISOLATION_FAILED'
             : 'CODEX_TOOL_ISOLATION_FAILED: the Codex configuration enables an MCP server or a built-in tool surface; set enabled = false for every MCP server in config.toml under the Codex home');
+        // The configuration is not the whole picture: a plugin installed for the account brings MCP
+        // servers that config/read does not list. Ask the CLI which servers it would connect, and
+        // refuse the run when there is one, or when the CLI cannot say.
+        let active: CodexMcpServer[];
+        try {
+          active = (await server.mcpServers()).filter(item => item.runtimeStatus !== 'disabled' && loaded.config.mcp_servers[item.name]?.enabled !== false);
+        } catch (error: unknown) {
+          throw new Error(isolatedProduction ? 'CODEX_PRODUCTION_TOOL_ISOLATION_FAILED'
+            : `CODEX_TOOL_ISOLATION_FAILED: the Codex CLI did not list its MCP servers, so the run cannot be shown to have none (${error instanceof Error ? error.message.slice(0, 200) : 'request failed'})`);
+        }
+        if (active.length) {
+          const names = active.slice(0, 8).map(item => `${item.name.slice(0, 60)}${item.pluginId ? ` (plugin ${item.pluginId.slice(0, 80)})` : ''}`).join(', ');
+          throw new Error(isolatedProduction ? 'CODEX_PRODUCTION_TOOL_ISOLATION_FAILED'
+            : `CODEX_TOOL_ISOLATION_FAILED: Codex would start MCP servers that config.toml does not list: ${names}; Codex plugins are installed for the signed-in account and follow it to every Codex home, so remove the plugin for the account (codex plugin remove) or use a Codex CLI that honours features.plugins=false`);
+        }
       }
       const dynamicTools = tools.list(context).map(tool => {
         const schema = tools.schemas(context).find(entry => {
