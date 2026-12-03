@@ -125,7 +125,9 @@ The guides in [`docs/`](docs/):
   is marked `unknown`, not `cancelled`, and is never retried automatically.
 - Profile state, `.env`, and config are created owner-only (`0600`/`0700`).
 - News URLs are restricted to public HTTP(S) addresses; private and loopback
-  ranges are refused.
+  ranges are refused, and so is an article the extraction backend reports it
+  read from such an address after a redirect. Firecrawl makes the request
+  itself, so also filter its outbound traffic where it runs.
 
 ## Development
 

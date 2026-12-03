@@ -8,6 +8,8 @@
 
 **Upgrade note (action required).** A peer with no `mission` entry is granted no mission. Before upgrading a profile that receives team missions, add a `mission` ceiling for each peer that sends them ([configuration](docs/configuration.md#a2a)); until then those missions fail with "Team mission exceeds what this profile grants the calling peer". Ordinary peer tasks and locally started missions are unaffected. Earlier releases reject a `peers.yaml` that contains `mission`, so add it after the upgrade, or stop the gateway, upgrade, edit, and start.
 
+- News extraction checks where the page was finally read. Firecrawl fetches the page itself and follows redirects, and only the requested URL was checked, so a public page could redirect the fetch to a loopback, private or link-local address and have that text returned to the model. `news_article` and `news_collect` now refuse an article when the backend reports a final URL (`metadata.url`) that is not a public HTTP(S) address, or reports a requested URL (`metadata.sourceURL`) other than the one asked for. The NAT64 ranges `64:ff9b::/96` and `64:ff9b:1::/48` count as non-public. No setting changes. The check reads what the backend reports after the fetch; outbound filtering on the Firecrawl host is still what stops the request itself.
+
 ## 3.9.0
 
 - Run isolated text evaluations with fresh context, no tools, and explicit input, output, and time ceilings. Record the effective persona digest and permission-scoped source inventory. New evaluation callers can request fixed sampling and a single inference attempt.
