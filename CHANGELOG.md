@@ -34,6 +34,13 @@ Security release. Four of its changes can stop a profile, its team missions or i
 
 **Upgrade note.** No setting. A monitor that reads `problems` or `checks` from `/health/ready` must send the management token; one that reads the HTTP status or `status` needs no change. Nothing in Ardent, its client, or Magnus reads the Agent Card version.
 
+### Changed
+
+- `@hivemagnus/hive-common` 0.12.1 (was 0.6.0); `@hivemagnus/ardent-client` now requires `^0.12.1`. hive-common 0.12.1 bounds the key set its Oathweave verifier reads; Ardent and its client do not use that verifier, and take the release so that the whole suite is on one hive-common. What changes with it:
+  - Logs mask more. A `name=value` or `name: value` pair whose name ends in a secret word (`NODE_TOKEN=...`, `db_password: ...`) has its value replaced by `[REDACTED]` in every log line and logged error; before, the secret word had to start the name.
+  - `@hivemagnus/ardent-client` `tasks.follow`: an `onEvent` or `onText` handler that throws now ends the follow, which rejects with the handler's error; the event is not skipped, and a follow `after` the last handled sequence delivers it again. Before, the error was swallowed and the event lost. The client waits as long as a refusal's `Retry-After` or the stream's `retry:` field asks before reconnecting (at most the retry policy's `maxMs`), reads the stream in linear time, and ends the follow with `invalid_response` on a single event larger than 16 MiB.
+  - Nothing changes in the management API, the journal or the configuration. A plugin package that depends on an exact `@hivemagnus/hive-common` version must move to 0.12.1 to be installed beside this release without a second copy.
+
 ## 3.9.0
 
 - Run isolated text evaluations with fresh context, no tools, and explicit input, output, and time ceilings. Record the effective persona digest and permission-scoped source inventory. New evaluation callers can request fixed sampling and a single inference attempt.

@@ -152,6 +152,13 @@ Live reply text (`onText`) is not journaled: after a reconnect a `text`
 snapshot of the current step replaces what the `delta`s built up. To resume a
 follow later, pass the last `event.sequence` you handled as `after`.
 
+When `onEvent` or `onText` throws, the follow stops and rejects with that
+error, and no later event is delivered; follow again with `after` set to the
+last sequence you handled to receive the refused event again. When a refusal
+names a `Retry-After`, or the stream a `retry:` interval, the client waits that
+long before it reconnects, at most the retry policy's `maxMs`. A single event
+larger than 16 MiB ends the follow with `invalid_response`.
+
 ### Downloads
 
 `artifacts.download(sha)` returns `{ stream, sha256, size, offset, mime, filename }`.
