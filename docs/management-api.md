@@ -46,6 +46,44 @@ starts the Codex App Server only for a Codex profile (`?probe=codex` asks a
 llama.cpp profile too; `auth_mode` is `not_selected` otherwise); readiness and
 `/providers` share one Codex account probe for 30 seconds.
 
+## Writing configuration
+
+`PUT /api/v1/config` and `PUT /api/v1/peers/config` replace the profile's
+`config.yaml` and peers file; `POST /api/v1/config/validate` and
+`POST /api/v1/peers/validate` apply the same checks without saving. A saved
+file takes effect at the next gateway start. Besides the schema, a write is
+checked against what the profile already has, so the holder of the management
+token cannot redirect one purpose's credential to another address:
+
+- A field that names a credential variable may be changed only to a variable
+  named for that purpose. A name the profile already uses is always kept.
+
+  | Field | New name must contain |
+  |---|---|
+  | `providers.llamacpp.api_key_env` | `LLAMA`, `MODEL` or `LLM` |
+  | `memory.token_env` | `HIVEMEM` or `MEMORY` |
+  | `research.firecrawl_token_env` | `FIRECRAWL` |
+  | `channels.telegram.token_env` | `TELEGRAM` |
+  | `channels.mattermost.token_env` | `MATTERMOST` |
+  | `integrations.magnus_control.token_env` | `MAGNUS` |
+  | `api.token_env` | `API_TOKEN` |
+  | a peer's `token_env`, `inbound_token_env`, `outbound_token_env` | `A2A` or `PEER` |
+
+- A `${NAME}` reference may be changed only to a variable whose name ends in
+  `_URL` (URL fields), contains `MODEL` (`providers.*.model`) or contains
+  `WORKSPACE` (`memory.workspace_id`).
+- `providers.codex.command` may be changed only to `codex` (found on `PATH`)
+  or to an absolute path ending in `/codex` whose file and directory belong to
+  root or the gateway's account and are not writable by anyone else.
+- A peer token variable may not be the management token variable or a
+  variable the configuration uses for another credential.
+
+A refused write answers `400` with the field and the rule. To use a name or a
+program outside these rules, edit the file on the host: a profile file is
+bound only by the rules in [Configuration](configuration.md#configuration).
+`plugins`, the listener settings and URL fields are not restricted here; treat
+the management token as able to change them.
+
 ## Metrics
 
 `GET /api/v1/metrics` (management token) answers in the OpenMetrics text

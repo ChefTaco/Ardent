@@ -17,7 +17,8 @@ import { llamaEndpoint, LlamaCppBackend } from './llamacpp.js';
 import { assertCodexProtocol, CodexAppServer } from './codex.js';
 import { toJsonSchema } from './json-schema.js';
 import { readIdentity, writeIdentity, identityHistory, restoreIdentity } from './identity.js';
-import { inboundTokenEnv, listPeers, outboundTokenEnv, parsePeersConfig, readPeersConfig, savePeersConfig, type PeerAuthenticator } from './a2a-peers.js';
+import { assertPeersWritable, inboundTokenEnv, listPeers, outboundTokenEnv, readPeersConfig, savePeersConfig, type PeerAuthenticator } from './a2a-peers.js';
+import { codexCommandChanged, codexCommandWriteProblem, configWriteProblems } from './config-policy.js';
 import { OPENMETRICS_CONTENT_TYPE, renderMetrics } from './metrics.js';
 import { ArdentA2AClient } from './a2a-client.js';
 import { TelegramAdapter } from './telegram.js';
@@ -370,13 +371,27 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   app.get('/api/v1/profile', c => c.json({ profile: runtime.config.profile, name: runtime.config.name, product: runtime.config.product, timezone: runtime.config.timezone, path: runtime.profileDir }));
   app.get('/api/v1/config', c => c.json({ revision: current.revision, text: current.text }));
   app.get('/api/v1/config/schema', c => c.json(toJsonSchema(ConfigSchema)));
+  // A configuration that arrives through this API may not point a credential field at another
+  // purpose's variable or the Codex command at an arbitrary program (src/config-policy.ts). It is
+  // compared with what the profile already has: the saved file, as last read, and the running one.
+  const assertConfigWritable = async (text: string): Promise<ReturnType<typeof parseConfig>> => {
+    const next = parseConfig(text);
+    const saved = await loadConfig(runtime.profileDir).then(found => found.config, () => current.config);
+    const baselines = [saved, current.config, runtime.config];
+    const problems = configWriteProblems(next, baselines);
+    const command = codexCommandChanged(next, baselines) ? await codexCommandWriteProblem(next.providers.codex.command) : undefined;
+    if (command) problems.push(command);
+    if (problems.length) throw invalidRequest(`Invalid Ardent config: ${problems.join('; ')}`);
+    return next;
+  };
   app.post('/api/v1/config/validate', async c => {
     const input = parseJson(await readBody(c), z.object({ text: z.string().min(1).max(200000) }).strict());
-    const config = parseConfig(input.text);
+    const config = await assertConfigWritable(input.text);
     return c.json({ valid: true, profile: config.profile, runtime_problems: runtimeProblems(config, env) });
   });
   app.put('/api/v1/config', async c => {
     const edit = parseJson(await readBody(c), ConfigEdit);
+    await assertConfigWritable(edit.text);
     const revision = await saveConfig(runtime.profileDir, edit.text, edit.revision);
     current = await loadConfig(runtime.profileDir);
     return c.json({ revision, activation_required: true });
@@ -443,10 +458,11 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
   app.get('/api/v1/peers/config', async c => c.json(await readPeersConfig(runtime.profileDir, runtime.config)));
   app.post('/api/v1/peers/validate', async c => {
     const input = parseJson(await readBody(c), z.object({ text: z.string().min(1).max(200000) }).strict());
-    return c.json({ valid: true, peers: parsePeersConfig(input.text).length });
+    return c.json({ valid: true, peers: (await assertPeersWritable(runtime.profileDir, [current.config, runtime.config], input.text)).length });
   });
   app.put('/api/v1/peers/config', async c => {
     const input = parseJson(await readBody(c), ConfigEdit);
+    await assertPeersWritable(runtime.profileDir, [current.config, runtime.config], input.text);
     return c.json({ revision: await savePeersConfig(runtime.profileDir, runtime.config, input.text, input.revision), activation_required: true });
   });
   app.post('/api/v1/peers/:id/test', async c => {

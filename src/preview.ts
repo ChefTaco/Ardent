@@ -18,7 +18,8 @@ export const PreviewOverrides = z.object({
   soul: z.string().min(1).max(128 * 1024).optional(),
   identity: z.string().min(1).max(128 * 1024).optional(),
   skills_enabled: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/)).max(100).optional(),
-  model: z.string().trim().min(1).max(200).optional()
+  /** A model name. An environment reference is a configuration feature, not something a request may name. */
+  model: z.string().trim().min(1).max(200).refine(value => !/^\$\{.*\}$/.test(value), 'Expected a model name, not an environment reference').optional()
 }).strict();
 export type PreviewOverrides = z.infer<typeof PreviewOverrides>;
 export const PreviewSubmit = z.object({

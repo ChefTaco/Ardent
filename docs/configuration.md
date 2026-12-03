@@ -12,6 +12,15 @@ must be a regular file owned by the account that runs Ardent, with no group or
 other access (`chmod 600`); a file that is not is refused, and so is a
 symbolic link.
 
+Each `token_env` or `api_key_env` field names the variable of one credential.
+No field, and no `${NAME}` reference, may name the management token variable
+(`api.token_env`), and a peer's token variables may not be the management
+token variable or one the configuration uses for another credential; a profile
+that does is refused with the field named. `providers.codex.command` is a
+command name found on `PATH` or an absolute path. The management API applies
+further rules to what it writes; see
+[Writing configuration](management-api.md#writing-configuration).
+
 | Key | Default | Notes |
 |---|---|---|
 | `profile`, `name` | required | Profile ID and display name. |

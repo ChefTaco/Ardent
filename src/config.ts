@@ -7,6 +7,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { instanceRefProblem } from './execution.js';
 import { conflict, invalidRequest } from './errors.js';
+import { configPolicyProblems } from './config-policy.js';
 
 const envName = /^[A-Z][A-Z0-9_]*$/;
 const pathName = /^[A-Za-z0-9._-]+\.md$/;
@@ -149,6 +150,9 @@ export function parseConfig(text: string): ArdentConfig {
   const value: unknown = doc.toJS();
   const parsed = ConfigSchema.safeParse(value);
   if (!parsed.success) throw invalidRequest(`Invalid Ardent config: ${parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  // Which variables a field may name, and what a Codex command may be (src/config-policy.ts).
+  const policy = configPolicyProblems(parsed.data);
+  if (policy.length) throw invalidRequest(`Invalid Ardent config: ${policy.join('; ')}`);
   return parsed.data;
 }
 
