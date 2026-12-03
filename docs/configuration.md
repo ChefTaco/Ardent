@@ -214,6 +214,34 @@ the tools its `resources` allow (`public:news`, `magnus:fleet`,
 `magnus:node:<id>`, or `tool:<name>` for any registered tool) and must return
 a structured, evidence-checked team result.
 
+The envelope is written by the peer that sends it, so its `allowed_actions` and
+`resources` are a request. This profile grants a mission only when both fit the
+ceiling it holds for that peer:
+
+```yaml
+schema_version: 1
+peers:
+  - id: coordinator
+    url: https://coordinator.example.com:9900/
+    inbound_token_env: ARDENT_A2A_INBOUND_COORDINATOR_TOKEN
+    outbound_token_env: ARDENT_A2A_OUTBOUND_COORDINATOR_TOKEN
+    mission:
+      allowed_actions: [observe, analyze]            # team actions, or extension:<plugin>:<action>
+      allowed_resources: ["public:news", "project:alpha", "magnus:node:*"]
+```
+
+An `allowed_resources` entry matches a resource exactly, or as a prefix when it
+ends with `*` (the only wildcard, and only at the end). Every action and every
+resource of the mission must be covered; otherwise the task fails with "Team
+mission exceeds what this profile grants the calling peer" before any model
+call, and the profile's log names the action or resource that was not covered.
+A peer with no `mission` entry is granted no mission; it can still send ordinary
+peer tasks. Missions decoded by a plugin's `teamEnvelope` hook are checked in
+their decoded form, so list `extension:<plugin>:<action>` for those. A change to
+the ceiling takes effect when the gateway restarts and applies to continuations
+of missions that began earlier. The ceiling does not apply to missions an
+operator starts locally with `POST /api/v1/missions`.
+
 `hermes_compat: true` additionally serves the authenticated
 `/.well-known/hermes-team-card.json` discovery document and accepts Hermes
 Agent's slash-style JSON-RPC method aliases (`message/send`, `tasks/get`, ...).

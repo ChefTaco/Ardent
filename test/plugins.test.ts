@@ -434,7 +434,7 @@ describe('plugin API', () => {
   });
 
   it('retains extended wire identity through authenticated A2A execution, evidence export and duplicate admission', async () => {
-    const dir=await temp();await initProfile(dir);await writeFile(join(dir,'peers.yaml'),'schema_version: 1\npeers:\n  - id: sender\n    url: http://127.0.0.1:9901\n    token_env: FIXTURE_PEER_TOKEN\n');
+    const dir=await temp();await initProfile(dir);await writeFile(join(dir,'peers.yaml'),'schema_version: 1\npeers:\n  - id: sender\n    url: http://127.0.0.1:9901\n    token_env: FIXTURE_PEER_TOKEN\n    mission:\n      allowed_actions: ["extension:archive:archive"]\n      allowed_resources: ["item:one"]\n');
     const config=(await loadConfig(dir)).config;config.a2a.public_url='http://127.0.0.1:9900';config.a2a.bindings=['http-json'];
     const runtime=new ArdentRuntime(dir,config,{});let calls=0;let digest='';
     const wireSchema=TeamEnvelope.extend({mission:TeamEnvelope.shape.mission.extend({allowed_actions:z.tuple([z.literal('archive')]),archive:z.object({item:z.literal('one')}).strict()})});

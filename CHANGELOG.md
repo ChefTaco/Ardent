@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- A2A team missions are bounded by a per-peer ceiling. A mission envelope is written by the peer that sends it, and its `allowed_actions` and `resources` decided which tools the task received (`tool:<name>`, `magnus:fleet`, `project:<id>` and plugin grants), so any configured peer could grant itself everything a peer task can reach. `peers.yaml` now takes a `mission` entry per peer (`allowed_actions`, `allowed_resources` with an optional trailing `*`), and a mission that asks for more is refused before any model call. This also applies to continuations of missions already in progress.
+
+**Upgrade note (action required).** A peer with no `mission` entry is granted no mission. Before upgrading a profile that receives team missions, add a `mission` ceiling for each peer that sends them ([configuration](docs/configuration.md#a2a)); until then those missions fail with "Team mission exceeds what this profile grants the calling peer". Ordinary peer tasks and locally started missions are unaffected. Earlier releases reject a `peers.yaml` that contains `mission`, so add it after the upgrade, or stop the gateway, upgrade, edit, and start.
+
 ## 3.9.0
 
 - Run isolated text evaluations with fresh context, no tools, and explicit input, output, and time ceilings. Record the effective persona digest and permission-scoped source inventory. New evaluation callers can request fixed sampling and a single inference attempt.

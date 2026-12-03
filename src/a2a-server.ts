@@ -102,7 +102,7 @@ export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentCon
   const taskStore = new SqliteA2ATaskStore(runtime.store.db);
   const limits = config.a2a.rate_limit;
   const taskGate = new PeerTaskGate(limits.enabled ? limits.max_concurrent_tasks_per_peer : Number.MAX_SAFE_INTEGER);
-  const executor = new ArdentA2AExecutor(runtime, env);
+  const executor = new ArdentA2AExecutor(runtime, env, peers);
   // Interrupted peer tasks have no live request left; publish their outcome once now and after each task settles.
   let recoveryPass: Promise<void> | undefined;
   let again = false;

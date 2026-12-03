@@ -5,7 +5,8 @@ import { AgentEvent, ResultManager, ServerCallContext, type AgentExecutionEvent,
   type RequestContext, type TaskStore as A2ATaskStore } from '@a2a-js/sdk/server';
 import { z } from 'zod';
 import type { ArdentRuntime, RunResult } from './runtime.js';
-import { TEAM_TASK_METADATA_KEY, TEAM_CLARIFICATION_METADATA_KEY, TeamResult as TeamResultSchema, validateTeamEnvelope, validateTeamResult, type TeamEnvelope, type TeamResult } from './team-contract.js';
+import type { PeerConfig } from './a2a-peers.js';
+import { MISSION_CEILING_REFUSAL, MissionCeilingError, TEAM_TASK_METADATA_KEY, TEAM_CLARIFICATION_METADATA_KEY, TeamResult as TeamResultSchema, assertMissionWithinCeiling, validateTeamEnvelope, validateTeamResult, type TeamEnvelope, type TeamResult } from './team-contract.js';
 import { TeamControlService } from './team-control.js';
 import { TeamChildService, type TeamChildReference } from './team-child.js';
 import { TeamArtifacts } from './team-artifacts.js';
@@ -85,7 +86,7 @@ export class ArdentA2AExecutor implements AgentExecutor {
   readonly #control: TeamControlService;
   readonly #children: TeamChildService;
   readonly #artifacts: TeamArtifacts;
-  constructor(readonly runtime: ArdentRuntime, readonly env: NodeJS.ProcessEnv = process.env) {
+  constructor(readonly runtime: ArdentRuntime, readonly env: NodeJS.ProcessEnv = process.env, readonly peers: readonly PeerConfig[] = []) {
     runtime.store.db.exec('CREATE TABLE IF NOT EXISTS a2a_operation_map (a2a_task_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, tenant TEXT NOT NULL, caller TEXT NOT NULL)');
     runtime.store.db.exec('CREATE TABLE IF NOT EXISTS a2a_team_missions (a2a_task_id TEXT PRIMARY KEY, tenant TEXT NOT NULL, caller TEXT NOT NULL, envelope_json TEXT NOT NULL)');
     this.#control = new TeamControlService(runtime);
@@ -96,6 +97,10 @@ export class ArdentA2AExecutor implements AgentExecutor {
       state TEXT NOT NULL, final INTEGER NOT NULL, updated_ms INTEGER NOT NULL)`);
     // Unacknowledged settlements stay retained for a later flush; never crash startup.
     void this.#children.flush().catch(() => {});
+  }
+  /** A mission is the sending peer's request: grant only what this profile's peers.yaml allows that peer. */
+  #assertWithinCeiling(envelope: TeamEnvelope, peerId: string): void {
+    assertMissionWithinCeiling(envelope.mission, this.peers.find(peer => peer.id === peerId)?.mission);
   }
   readonly #recovering = new Set<string>();
   /**
@@ -273,6 +278,7 @@ export class ArdentA2AExecutor implements AgentExecutor {
       }
       if (rawEnvelope !== undefined) {
         envelope = validateTeamEnvelope(rawEnvelope, caller.userName, request.userMessage.messageId, prompt, Date.now() / 1000, 'hermesTeamChild' in metadata, value => this.runtime.decodeTeamEnvelope(value));
+        this.#assertWithinCeiling(envelope, caller.userName);
         this.runtime.assertTeamEnvelopeAdmission(envelope, rawEnvelope, this.env);
         if ('hermesTeamChild' in metadata) childReference = await this.#children.claim(metadata.hermesTeamChild, envelope, taskId, contextId,
           caller.userName, JSON.stringify(request.userMessage));
@@ -283,9 +289,15 @@ export class ArdentA2AExecutor implements AgentExecutor {
         const parsed: unknown = JSON.parse(stored.envelope_json);
         wireEnvelope = parsed;
         envelope = this.runtime.decodeTeamEnvelope(parsed);
+        // The ceiling in force now applies to a continuation too, not the one the mission began under.
+        this.#assertWithinCeiling(envelope, caller.userName);
       }
     }
-    catch { bus.publish(AgentEvent.statusUpdate(status(taskId, contextId, TaskState.TASK_STATE_FAILED, 'Invalid authenticated team envelope'))); return; }
+    catch (error) {
+      const refused = error instanceof MissionCeilingError;
+      if (refused) this.runtime.logger.warn('Team mission refused', { peer: caller.userName, a2a_task_id: taskId, reason: error.detail });
+      bus.publish(AgentEvent.statusUpdate(status(taskId, contextId, TaskState.TASK_STATE_FAILED, refused ? MISSION_CEILING_REFUSAL : 'Invalid authenticated team envelope'))); return;
+    }
     if (this.#cancelled.has(taskId)) {
       bus.publish(AgentEvent.statusUpdate(status(taskId, contextId, TaskState.TASK_STATE_CANCELED)));
       this.#cancelled.delete(taskId);

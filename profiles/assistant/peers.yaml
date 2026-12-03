@@ -10,3 +10,9 @@ peers: []
 #     outbound_token_env: ARDENT_A2A_OUTBOUND_RESEARCH_TOKEN
 #     enabled: true
 #     transport_ports: [9901]
+#     # What this peer may ask for in a team mission. Without it the peer is
+#     # granted no mission (ordinary peer tasks still work). An entry of
+#     # allowed_resources matches exactly, or as a prefix when it ends with *.
+#     mission:
+#       allowed_actions: [observe, analyze]
+#       allowed_resources: ["public:news"]
