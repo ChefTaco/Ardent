@@ -187,7 +187,8 @@ a2a:
   enabled: true
   bindings: [jsonrpc, http-json, grpc]
   public_url: ${ARDENT_A2A_PUBLIC_URL}   # advertised origin, e.g. https://agent.example.com:9900
-  listen_host: 127.0.0.1
+  listen_host: 127.0.0.1                 # plain HTTP and gRPC; keep it on loopback behind a TLS proxy
+  # tls_terminated: true                 # required for any other listen_host, see below
   listen_port: 9900                      # gRPC listens on listen_port + 1
   peers_file: peers.yaml
   skill: { id: research, name: Research, description: Sourced answers, tags: [research] }
@@ -207,8 +208,22 @@ A limited request is answered with `429` and `Retry-After`. The client address
 is the socket address unless the connecting address is listed in
 `trusted_proxies` (addresses or CIDR ranges). Behind a reverse proxy, all clients
 otherwise share the proxy's address and one bucket, so list the proxy there.
-gRPC requests count against the peer limit and the task cap; the address limit
-covers HTTP only. Limits are kept in memory, per process.
+gRPC requests count against the peer limit and the task cap. A gRPC call
+without a valid peer token spends the same per-address budget as HTTP requests,
+by the connecting socket's address (gRPC has no trusted forwarding header, so
+calls relayed by one proxy share its budget). Limits are kept in memory, per
+process.
+
+The A2A listener serves plain HTTP and plain gRPC; it has no TLS of its own.
+Keep `listen_host` on loopback and publish it through a TLS proxy whose address
+is `public_url`. The gateway refuses to start A2A on any other `listen_host`
+unless `tls_terminated: true` states that TLS, or an encrypted private network
+such as a VPN interface, already protects every connection to that address.
+
+A peer `url` must be `https://` unless its host is loopback, because requests
+to it carry the peer's bearer token. For a peer reached over a network that
+encrypts the link itself, add `allow_cleartext: true` to that peer to keep an
+`http://` url. A disabled peer is not checked.
 
 Peers are listed in `peers.yaml` with the environment variables holding their
 inbound and outbound bearer tokens. An ordinary peer task can reach only the

@@ -61,6 +61,8 @@ a2a:
   bindings: [jsonrpc, http-json]
   public_url: ${ARDENT_A2A_PUBLIC_URL}
   listen_host: 127.0.0.1
+  # A2A is served without TLS. A listen_host outside loopback needs this:
+  # tls_terminated: true
   # listen_port: 9900
   peers_file: peers.yaml
   hermes_compat: false

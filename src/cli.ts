@@ -6,7 +6,7 @@ import type { Server as HttpServer } from 'node:http';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout, stderr } from 'node:process';
 import { z } from 'zod';
-import { ardentHome, ConfigSchema, DEFAULT_PROFILE, initProfile, loadConfig, profilePath, redactedConfig, resolveReference, runtimeProblems } from './config.js';
+import { a2aListenProblem, ardentHome, ConfigSchema, DEFAULT_PROFILE, initProfile, loadConfig, profilePath, redactedConfig, resolveReference, runtimeProblems } from './config.js';
 import { ArdentRuntime } from './runtime.js';
 import { JOB_TICK_ERROR_CURSOR, readJobTickError, TaskStore, type JobTickError } from './store.js';
 import { ardentLogger } from './log.js';
@@ -438,6 +438,9 @@ async function main(): Promise<void> {
       {
         const weak = managementTokenProblem(env, loaded.config.api.token_env);
         if (weak) throw new Error(weak);
+        // Before anything listens: a plain A2A listener outside loopback needs an explicit setting.
+        const listen = a2aListenProblem(loaded.config);
+        if (listen) throw new Error(listen);
       }
       {
         const gate = new TaskStore(join(dir, 'state', 'ardent.sqlite'));

@@ -6,7 +6,7 @@ import { jsonRpcHandler, restHandler } from '@a2a-js/sdk/server/express';
 import { legacyAgentCardRouter } from '@a2a-js/sdk/compat/v0_3/server/express';
 import { A2AService, grpcService } from '@a2a-js/sdk/server/grpc';
 import type { ArdentConfig } from './config.js';
-import { resolveReference } from './config.js';
+import { a2aListenProblem, resolveReference } from './config.js';
 import { loadPeers, type PeerAuthenticator } from './a2a-peers.js';
 import { ArdentA2AExecutor } from './a2a.js';
 import { SqliteA2ATaskStore } from './a2a-store.js';
@@ -51,13 +51,30 @@ export function freshHermesTeamCard(source: Awaited<ReturnType<typeof hermesTeam
     discovery: { ...team.discovery, observedAt, expiresAt: observedAt + 300 } } } };
 }
 
-/** gRPC bypasses Express, so its authenticated calls spend the same per-peer tokens here. */
-export function limitedGrpcUser(peer: string | undefined, bucket: TokenBucketLimiter | undefined, onRefuse?: () => void): { isAuthenticated: boolean; userName: string } {
+/** The client address in a gRPC call's `address:port` peer string. */
+export function grpcClientAddress(peer: string | undefined): string | undefined {
+  if (!peer) return undefined;
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(peer);
+  if (bracketed) return bracketed[1];
+  const port = peer.lastIndexOf(':');
+  return port > 0 ? peer.slice(0, port) : peer;
+}
+
+/**
+ * gRPC bypasses Express, so its calls are limited here: an authenticated call spends the same
+ * per-peer tokens, and a call without a valid peer token spends the per-address tokens that
+ * every HTTP request spends before authentication.
+ */
+export function limitedGrpcUser(peer: string | undefined, bucket: TokenBucketLimiter | undefined, onRefuse?: () => void,
+  anonymous?: { bucket: TokenBucketLimiter | undefined; address: string | undefined; onRefuse?: () => void }): { isAuthenticated: boolean; userName: string } {
   if (peer && bucket && !bucket.take(peer).allowed) { onRefuse?.(); throw new Error('Too many A2A requests'); }
+  if (!peer && anonymous?.bucket && !anonymous.bucket.take(clientKey(anonymous.address)).allowed) { anonymous.onRefuse?.(); throw new Error('Too many A2A requests'); }
   return { isAuthenticated: Boolean(peer), userName: peer ?? '' };
 }
 
 export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentConfig, env: NodeJS.ProcessEnv = process.env): Promise<A2ASurface> {
+  const listen = a2aListenProblem(config);
+  if (listen) throw new Error(listen);
   const publicAddress = resolveReference(config.a2a.public_url, env);
   if (!publicAddress) throw new Error('A2A public URL is unconfigured');
   const publicUrl = new URL(publicAddress);
@@ -143,7 +160,8 @@ export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentCon
     next();
   };
   // First in the chain: every route below, authenticated or not, is limited by client address.
-  if (limits.enabled) app.use(limitRequests(new TokenBucketLimiter({ perMinute: limits.ip_requests_per_minute, burst: limits.ip_burst }), req => clientKey(req.ip), refused('ip')));
+  const addressBucket = new TokenBucketLimiter({ perMinute: limits.ip_requests_per_minute, burst: limits.ip_burst });
+  if (limits.enabled) app.use(limitRequests(addressBucket, req => clientKey(req.ip), refused('ip')));
   const unavailable = (status: number) => ({ error: status === 410 ? 'Artifact export revoked or expired' : 'Artifact unavailable' });
   /** Resolve the export for the authenticated peer, or answer the refusal. */
   const exportFor = async (req: express.Request, res: express.Response): Promise<ResolvedTeamArtifact | undefined> => {
@@ -244,7 +262,9 @@ export async function createA2ASurface(runtime: ArdentRuntime, config: ArdentCon
   const grpcServer = new GrpcServer();
   if (config.a2a.bindings.includes('grpc')) grpcServer.addService(A2AService, grpcService({ requestHandler: handler, userBuilder: async call => {
     const raw = call.metadata.get('authorization')[0];
-    return limitedGrpcUser(authenticate(typeof raw === 'string' ? raw : undefined), limits.enabled ? peerBucket : undefined, refused('peer'));
+    // gRPC carries no trusted forwarding header: the address is the connecting socket's.
+    return limitedGrpcUser(authenticate(typeof raw === 'string' ? raw : undefined), limits.enabled ? peerBucket : undefined, refused('peer'),
+      { bucket: limits.enabled ? addressBucket : undefined, address: grpcClientAddress(call.getPeer()), onRefuse: refused('ip') });
   } }));
   publish();
   return { app, grpcServer, card, grpcAddress, grpcListenPort: listenPort + 1, pushSender, pushInbox, handler, taskGate, recovery, peerAuthenticator };

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
 import type { ArdentConfig } from './config.js';
-import { revision } from './config.js';
+import { isLoopbackHost, revision } from './config.js';
 import { conflict, invalidRequest } from './errors.js';
 import { readBearerToken } from '@hivemagnus/hive-common/secrets';
 import { MissionCeiling } from './team-contract.js';
@@ -14,6 +14,8 @@ const Peer = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), url: z.st
   token_env: envName.optional(), inbound_token_env: envName.optional(), outbound_token_env: envName.optional(),
   enabled: z.boolean().default(true), transport_ports: z.array(z.number().int().min(1).max(65535)).default([]),
   callback_ports: z.array(z.number().int().min(1).max(65535)).default([]), allow_private_callbacks: z.boolean().default(false),
+  /** Accept an `http://` url outside loopback. The peer's bearer tokens then travel unencrypted unless the network itself encrypts the link. */
+  allow_cleartext: z.boolean().default(false),
   /** What this peer may ask for in a team mission. Without it the peer is granted no mission. */
   mission: MissionCeiling.optional()
 }).strict().superRefine((peer, context) => {
@@ -38,6 +40,9 @@ export function parsePeersConfig(text: string): PeerConfig[] {
     const url = new URL(peer.url);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search)
       throw invalidRequest(`Invalid A2A peer URL: ${peer.id}`);
+    // Bearer tokens go to this address in both directions' requests; outside loopback they need TLS.
+    if (peer.enabled && url.protocol === 'http:' && !isLoopbackHost(url.hostname) && !peer.allow_cleartext)
+      throw invalidRequest(`A2A peer ${peer.id} has an http:// url outside loopback, which sends its bearer token unencrypted: use an https:// url, or add allow_cleartext: true to the peer when the network already encrypts the link`);
   }
   return peers;
 }
