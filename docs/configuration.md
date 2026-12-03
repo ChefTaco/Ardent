@@ -45,6 +45,38 @@ A few settings come from the environment rather than `config.yaml`:
 | `ARDENT_API_TOKEN` | — | Management API bearer token (the name is `api.token_env`). One token of at least 32 characters without spaces; `ardent init` writes 64. The gateway does not start with a shorter one. |
 | `ARDENT_INSTANCE_REF` | `local.<profile>` | The instance part of this runtime's qualified execution references (`hx1:ardent:<instance>:...`). Magnus sets `<node id>.<profile>`. 1 to 96 characters of `A-Z a-z 0-9 . _ -`; any other value stops the runtime from starting and is listed by `ardent config validate`. See [Execution ancestry](recovery.md#execution-ancestry). |
 
+## Codex isolation
+
+Ardent gives a Codex task its tools as dynamic tools and journals every call.
+Codex itself is started so that it has nothing else to use:
+
+- **Environment.** The Codex process receives only `PATH`, `HOME`, `USER`,
+  `LOGNAME`, `LANG`, `LC_ALL`, `TZ`, `TERM`, `XDG_CACHE_HOME`,
+  `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `CODEX_HOME` and, except for a
+  zero-tool production run, the proxy and certificate settings (`HTTP_PROXY`,
+  `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, their lowercase forms,
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`). The management
+  token, peer tokens and every other variable of the gateway stay out.
+- **Built-in tool surfaces.** Shell, apps, browser and computer use, image
+  generation and viewing, multi-agent and web search are disabled on the
+  command line for every run.
+- **Configuration.** A task fails with `CODEX_TOOL_ISOLATION_FAILED` before
+  its thread starts when the Codex configuration (`config.toml` under the
+  Codex home) still enables an MCP server. Set `enabled = false` for each one,
+  or point the profile at a Codex home of its own (below).
+- **Thread items.** A task fails with "Codex used a forbidden built-in
+  execution surface" when Codex completes an item other than a message,
+  reasoning, a plan, context compaction or a call of one of Ardent's dynamic
+  tools.
+- **Working directory.** Codex runs in `<profile>/state/codex-cwd`, which
+  Ardent creates and keeps empty; it never runs in the profile directory.
+  A file placed there stops Codex from starting.
+
+Codex signs in under its home directory, `~/.codex` unless `CODEX_HOME` is
+set, so profiles of one account share one sign-in and one `config.toml`. To
+give a profile its own, set `CODEX_HOME=<absolute directory>` in that
+profile's `.env` and sign in again for it.
+
 ## Tool scheduling
 
 Task concurrency and tool concurrency are separate settings:

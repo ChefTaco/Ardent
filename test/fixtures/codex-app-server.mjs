@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
-import { writeFileSync, appendFileSync, readFileSync, existsSync } from 'node:fs';
+import { writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 
 if (process.argv.includes('--version')) {
   process.stdout.write(`codex-cli ${process.env.ARDENT_FIXTURE_CODEX_VERSION || '0.157.1'}\n`);
   process.exit(0);
 }
 
+// ARDENT_FIXTURE_PROCESS_FILE: what the process was started with (arguments, working directory and its entries, environment names).
+if (process.env.ARDENT_FIXTURE_PROCESS_FILE) writeFileSync(process.env.ARDENT_FIXTURE_PROCESS_FILE, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), entries: readdirSync(process.cwd()), env: Object.keys(process.env).sort() }));
 const rl = createInterface({ input: process.stdin });
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');
 let dynamicTools = [];
@@ -45,7 +47,8 @@ rl.on('line', line => {
     if (process.env.ARDENT_FIXTURE_RESUME_FAIL) send({ id: message.id, error: { code: -32602, message: 'Unknown thread' } });
     else send({ id: message.id, result: { thread: { id: message.params.threadId } } });
   }
-  else if (message.method === 'config/read') send({ id: message.id, result: { config: { mcp_servers: {}, features: Object.fromEntries(['apps','browser_use','browser_use_external','browser_use_full_cdp_access','computer_use','image_generation','in_app_browser','multi_agent','multi_agent_v2','view_image'].map(key => [key,false])) } } });
+  // ARDENT_FIXTURE_MCP_SERVERS: the mcp_servers table config/read reports (default none).
+  else if (message.method === 'config/read') send({ id: message.id, result: { config: { mcp_servers: process.env.ARDENT_FIXTURE_MCP_SERVERS ? JSON.parse(process.env.ARDENT_FIXTURE_MCP_SERVERS) : {}, features: Object.fromEntries(['apps','browser_use','browser_use_external','browser_use_full_cdp_access','computer_use','image_generation','in_app_browser','multi_agent','multi_agent_v2','view_image'].map(key => [key,false])) } } });
   else if (message.method === 'model/list') send({ id: message.id, result: { data: [{ model: 'gpt-6.1-sol', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }] }], nextCursor: null } });
   else if (message.method === 'thread/read' && process.env.ARDENT_FIXTURE_THREAD_READ_FILE) send({ id: message.id, result: JSON.parse(readFileSync(process.env.ARDENT_FIXTURE_THREAD_READ_FILE,'utf8')) });
   else if (message.method === 'thread/read' && message.params?.includeTurns) {
@@ -69,6 +72,8 @@ rl.on('line', line => {
     if (process.env.ARDENT_FIXTURE_HANG_TURN) return;
     if (process.env.ARDENT_FIXTURE_AGENT_MESSAGES || process.env.ARDENT_FIXTURE_GENERATED_AGENT_CHARS) {
       if (process.env.ARDENT_FIXTURE_OTHER_THREAD_DELTA) send({ method: 'item/agentMessage/delta', params: { threadId: 'other-thread', turnId, itemId: 'unrelated', delta: 'x'.repeat(1000) } });
+      // ARDENT_FIXTURE_EXTRA_ITEM: one more completed thread item, sent before the agent messages.
+      if (process.env.ARDENT_FIXTURE_EXTRA_ITEM) send({ method: 'item/completed', params: { threadId: 'thread-1', turnId, item: JSON.parse(process.env.ARDENT_FIXTURE_EXTRA_ITEM) } });
       const messages = process.env.ARDENT_FIXTURE_GENERATED_AGENT_CHARS ? [{ id: 'generated', text: 'x'.repeat(Number(process.env.ARDENT_FIXTURE_GENERATED_AGENT_CHARS)) }] : JSON.parse(process.env.ARDENT_FIXTURE_AGENT_MESSAGES);
       for (const item of messages) {
         for (const delta of item.deltas ?? []) send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-1', turnId, itemId: item.id, delta } });
@@ -105,6 +110,8 @@ rl.on('line', line => {
       send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', error: null } } });
     }
   } else if (message.id === 900) {
+    // ARDENT_FIXTURE_TOOL_ITEM_TYPE: complete a thread item of this type for the dynamic tool call, as the App Server does.
+    if (process.env.ARDENT_FIXTURE_TOOL_ITEM_TYPE) send({ method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: process.env.ARDENT_FIXTURE_TOOL_ITEM_TYPE, id: 'item-call-1', callId: 'call-1', tool: selectedTool, status: 'completed' } } });
     send({ method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id: 'item-1', text: 'No visible tool output', phase: 'final_answer' } } });
     send({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', error: null } } });
   }
