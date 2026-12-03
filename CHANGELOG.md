@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.10.0 - 2026-12-03
+
+Security release. Four of its changes can stop a profile, its team missions or its Codex tasks after the upgrade: the per-peer mission ceiling, the management token and `.env` checks, the A2A transport rules and Codex isolation. Read each **Upgrade note** below before upgrading a profile. Magnus must move its Ardent pin and regenerate its contract; the management OpenAPI document changes only in its version and the readiness description.
 
 ### Security
 
