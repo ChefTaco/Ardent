@@ -36,7 +36,7 @@ try {
   document.setIn(['providers', 'llamacpp', 'model'], 'synthetic-model');
   await writeFile(join(profile, 'config.yaml'), String(document), { mode: 0o600 });
   const envFile = join(scratch, 'native.env');
-  await writeFile(envFile, `NODE_EXTRA_CA_CERTS=${cert}\nARDENT_API_TOKEN=synthetic-management-token\nARDENT_LLAMA_API_KEY=synthetic-provider-key\n`, { mode: 0o600 });
+  await writeFile(envFile, `NODE_EXTRA_CA_CERTS=${cert}\nARDENT_API_TOKEN=synthetic-management-token-0000001\nARDENT_LLAMA_API_KEY=synthetic-provider-key\n`, { mode: 0o600 });
   const args = ['--env-file', envFile, '--profile-path', profile];
   gateway = spawn(process.execPath, [native, ...args, 'gateway', 'run'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   // Drain diagnostics without publishing private paths or credential material.
@@ -49,7 +49,7 @@ try {
   }
   assert(accepted, 'The gateway must verify the private provider CA loaded before startup');
   const wrong = join(scratch, 'wrong.env');
-  await writeFile(wrong, 'ARDENT_API_TOKEN=synthetic-wrong-token\n', { mode: 0o600 });
+  await writeFile(wrong, 'ARDENT_API_TOKEN=synthetic-wrong-management-token-01\n', { mode: 0o600 });
   await assert.rejects(run(native, ['--env-file', wrong, '--profile-path', profile, 'acceptance']));
   await chmod(envFile, 0o644);
   await assert.rejects(run(native, [...args, 'acceptance']));

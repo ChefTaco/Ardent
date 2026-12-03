@@ -8,8 +8,8 @@ import { loadConfig } from '../src/config.js';
 import { ArdentRuntime } from '../src/runtime.js';
 import { initTestProfile } from './helpers.js';
 
-const OLD = 'fixture-management-token-old';
-const NEW = 'fixture-management-token-new';
+const OLD = 'fixture-management-token-old-0001';
+const NEW = 'fixture-management-token-new-0002';
 const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); vi.restoreAllMocks(); });
 
@@ -57,6 +57,12 @@ describe('management credential rotation', () => {
     expect(JSON.stringify(await refused.json())).not.toContain('tiny');
     expect((await call('/api/v1/profile', OLD)).status).toBe(200);
     expect((await call('/api/v1/credentials/management/reload', OLD, post({ overlap_seconds: 7200 }))).status).toBe(400);
+    // A token below the startup minimum is refused the same way.
+    await writeEnv(`ARDENT_API_TOKEN=${'t'.repeat(31)}\n`);
+    const short = await call('/api/v1/credentials/management/reload', OLD, post());
+    expect(short.status).toBe(422);
+    expect(await short.json()).toMatchObject({ error: { message: expect.stringContaining('shorter than 32 characters') } });
+    expect((await call('/api/v1/profile', OLD)).status).toBe(200);
     await writeEnv(`ARDENT_API_TOKEN=${NEW}\n`);
     expect((await call('/api/v1/credentials/management/reload', OLD, post({ overlap_seconds: 0 }))).status).toBe(200);
     expect((await call('/api/v1/profile', OLD)).status).toBe(401);

@@ -10,6 +10,10 @@
 
 - News extraction checks where the page was finally read. Firecrawl fetches the page itself and follows redirects, and only the requested URL was checked, so a public page could redirect the fetch to a loopback, private or link-local address and have that text returned to the model. `news_article` and `news_collect` now refuse an article when the backend reports a final URL (`metadata.url`) that is not a public HTTP(S) address, or reports a requested URL (`metadata.sourceURL`) other than the one asked for. The NAT64 ranges `64:ff9b::/96` and `64:ff9b:1::/48` count as non-public. No setting changes. The check reads what the backend reports after the fetch; outbound filtering on the Firecrawl host is still what stops the request itself.
 
+- The gateway checks the management token and the profile `.env` before it starts. A set management token must be one token of at least 32 characters without spaces (`ardent init` writes 64, and a Magnus rotation 43); `POST /api/v1/credentials/management/reload` applies the same minimum, up from 16. The default `<profile>/.env` is now read only when it is a regular file owned by the account that runs Ardent with no group or other access, as an `--env-file` already was; before, a `.env` readable or replaceable by other accounts was loaded as it was.
+
+**Upgrade note.** No new setting. A profile whose management token is shorter than 32 characters does not start, with "The management token in `<NAME>` (api.token_env) must be one token of at least 32 characters": write a longer random value for that variable into the profile `.env` and give it to whatever calls the management API. A profile whose `.env` is group- or world-accessible, owned by another account or a symbolic link stops every command with "run chmod 600 on it": `chmod 600 <profile>/.env`, or replace the link with the file.
+
 ## 3.9.0
 
 - Run isolated text evaluations with fresh context, no tools, and explicit input, output, and time ceilings. Record the effective persona digest and permission-scoped source inventory. New evaluation callers can request fixed sampling and a single inference attempt.

@@ -10,7 +10,7 @@ import { ardentHome, ConfigSchema, DEFAULT_PROFILE, initProfile, loadConfig, pro
 import { ArdentRuntime } from './runtime.js';
 import { JOB_TICK_ERROR_CURSOR, readJobTickError, TaskStore, type JobTickError } from './store.js';
 import { ardentLogger } from './log.js';
-import { ardentOpenApi, createArdentApi } from './api.js';
+import { ardentOpenApi, createArdentApi, managementTokenProblem } from './api.js';
 import { serve } from '@hono/node-server';
 import { listSkills, readSkill, setSkillEnabled } from './skills.js';
 import { HiveMemClient } from './memory.js';
@@ -435,6 +435,10 @@ async function main(): Promise<void> {
   if (!['run', 'report', 'chat', 'tasks', 'sessions', 'gateway', 'mission', 'preview', 'development', 'artifact'].includes(command ?? '')) throw new Error(`Unknown command.\n${USAGE}`);
   if (command === 'gateway' && subcommand === 'run') {
       if (!['127.0.0.1', '::1', 'localhost'].includes(loaded.config.api.host)) throw new Error('Non-local API listener requires verified TLS proxy configuration');
+      {
+        const weak = managementTokenProblem(env, loaded.config.api.token_env);
+        if (weak) throw new Error(weak);
+      }
       {
         const gate = new TaskStore(join(dir, 'state', 'ardent.sqlite'));
         try { if (gate.admissionFence()) throw new Error('Profile admission is fenced; reconcile the exact rollback release before starting consumers'); }

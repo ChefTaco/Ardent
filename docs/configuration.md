@@ -7,7 +7,10 @@ Profile configuration, model backends, tools, memory, channels, A2A, Magnus Cont
 `config.yaml` (schema 1) is validated strictly; unknown keys are rejected. A
 string of the form `${NAME}` is resolved from the environment (the profile
 `.env` is loaded automatically). Secrets are never written to the config,
-only the *names* of the environment variables that hold them.
+only the *names* of the environment variables that hold them. The `.env` file
+must be a regular file owned by the account that runs Ardent, with no group or
+other access (`chmod 600`); a file that is not is refused, and so is a
+symbolic link.
 
 | Key | Default | Notes |
 |---|---|---|
@@ -39,7 +42,7 @@ A few settings come from the environment rather than `config.yaml`:
 | Variable | Default | Notes |
 |---|---|---|
 | `ARDENT_HOME` | `~/.ardent` | Root of the profiles directory and the shared model policy. |
-| `ARDENT_API_TOKEN` | — | Management API bearer token (the name is `api.token_env`). |
+| `ARDENT_API_TOKEN` | — | Management API bearer token (the name is `api.token_env`). One token of at least 32 characters without spaces; `ardent init` writes 64. The gateway does not start with a shorter one. |
 | `ARDENT_INSTANCE_REF` | `local.<profile>` | The instance part of this runtime's qualified execution references (`hx1:ardent:<instance>:...`). Magnus sets `<node id>.<profile>`. 1 to 96 characters of `A-Z a-z 0-9 . _ -`; any other value stops the runtime from starting and is listed by `ardent config validate`. See [Execution ancestry](recovery.md#execution-ancestry). |
 
 ## Tool scheduling

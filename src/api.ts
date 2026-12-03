@@ -73,7 +73,18 @@ const ReadyBody = z.object({ status: z.enum(['ready', 'not_ready']), service: z.
 /** How long a replaced inbound credential stays valid after a rotation, unless the request says otherwise. */
 const DEFAULT_CREDENTIAL_OVERLAP_SECONDS = 300;
 const CredentialRotation = z.object({ overlap_seconds: z.number().int().min(0).max(3600).optional() }).strict();
-const ManagementToken = z.string().min(16).max(4096).regex(/^\S+$/);
+/** Shortest management token the gateway starts with or rotates to. `ardent init` writes 64 characters. */
+export const MANAGEMENT_TOKEN_MIN_LENGTH = 32;
+const ManagementToken = z.string().min(MANAGEMENT_TOKEN_MIN_LENGTH).max(4096).regex(/^\S+$/);
+/**
+ * Why the gateway must not start with the management token `env` holds, if so. An unset token is
+ * not a problem here: every management request is then refused.
+ */
+export function managementTokenProblem(env: NodeJS.ProcessEnv, tokenEnv: string): string | undefined {
+  const token = env[tokenEnv];
+  if (!token || ManagementToken.safeParse(token).success) return undefined;
+  return `The management token in ${tokenEnv} (api.token_env) must be one token of at least ${MANAGEMENT_TOKEN_MIN_LENGTH} characters without spaces; set a longer random value for ${tokenEnv} in the profile .env file`;
+}
 const ManagementCredentialRotated = z.object({ reloaded: z.literal(true), token_env: z.string(), changed: z.boolean(),
   previous_valid_until: z.string().datetime().nullable().describe('Until when the replaced token is still accepted, or null') });
 const PeerCredentialsRotated = z.object({ reloaded: z.literal(true), peers: z.number().int().describe('Enabled peers'), changed: z.array(z.string()).describe('Peers whose inbound token changed'),
@@ -527,7 +538,7 @@ export function createArdentApi(runtime: ArdentRuntime, loaded: LoadedConfig, en
       if (!file) return unreadable(c);
       const value = file[apiTokenEnv];
       if (!value || !ManagementToken.safeParse(value).success)
-        return c.json({ error: { code: 'INVALID_CREDENTIAL', message: `${apiTokenEnv} is missing, shorter than 16 characters or not a single token in the profile environment file` } }, 422);
+        return c.json({ error: { code: 'INVALID_CREDENTIAL', message: `${apiTokenEnv} is missing, shorter than ${MANAGEMENT_TOKEN_MIN_LENGTH} characters or not a single token in the profile environment file` } }, 422);
       const prior = env[apiTokenEnv];
       const changed = prior !== value;
       if (changed) {

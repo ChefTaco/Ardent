@@ -69,7 +69,8 @@ from (`--env-file`, default `<profile>/.env`), then call, with the token in use:
 - `POST /api/v1/credentials/management/reload`: the gateway requires the new
   `api.token_env` value from then on; the replaced token is still accepted for
   `overlap_seconds` (body `{ "overlap_seconds": 300 }` is the default, 0 to
-  3600), so callers can switch over.
+  3600), so callers can switch over. The new token must be at least 32
+  characters, as at startup.
 - `POST /api/v1/credentials/peers/reload`: every configured peer's inbound and
   outbound token is re-read and validated as at startup; a replaced inbound
   token is still accepted for the overlap. When a value is not valid nothing
