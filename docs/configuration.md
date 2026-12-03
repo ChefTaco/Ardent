@@ -96,7 +96,13 @@ Codex itself is started so that it has nothing else to use:
 Codex signs in under its home directory, `~/.codex` unless `CODEX_HOME` is
 set, so profiles of one account share one sign-in and one `config.toml`. To
 give a profile its own, set `CODEX_HOME=<absolute directory>` in that
-profile's `.env` and sign in again for it.
+profile's `.env` and sign in again for it (`ardent auth codex login`).
+
+A Codex home of its own separates `config.toml` and the MCP servers it lists.
+It does not separate Codex plugins: a plugin is installed for the signed-in
+account and reaches every Codex home that account signs in to. What keeps
+plugins out of a run is the override Ardent passes to every Codex process,
+and the check of the servers the CLI reports.
 
 ## Tool scheduling
 
