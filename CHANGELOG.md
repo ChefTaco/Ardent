@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.10.1 - 2026-12-04
+
 - Add journal support for checkpointed turns to load the uncovered transcript tail and reuse verified checkpoint sources with the matching Emberfold runtime. Source changes, metadata changes and other connections invalidate the validation cache.
 
 ## 3.10.0 - 2026-12-03

@@ -61,16 +61,14 @@ describe('durable context checkpoints', () => {
       restartedAdapter.validateSource(checkpoint, validate);
       expect(reads).toBe(readsBeforeAppend);
       expect(restartedAdapter.exchanges(f.preview, checkpoint.source_watermark).map(turn => turn.user.content)).toEqual(['Old', 'Old', 'New']);
-      if (process.env['ARDENT_TEST_MATCHED_EMBERFOLD'] === '1') {
-        const queried = vi.spyOn(f.store.db, 'prepare');
-        try {
-          const warm = await new ContextCheckpoints(f.store, f.summarize).prepare(
-            f.preview, 'Policy', [], f.policy, AbortSignal.timeout(5000), { apply: true }
-          );
-          expect(warm.messages.map(message => message.content).slice(-6)).toEqual(['Old', 'Answer: Old', 'Old', 'Answer: Old', 'New', 'Answer: New']);
-          expect(queried.mock.calls.some(([sql]) => sql.includes('sequence<=?') || sql.includes('SELECT metadata_json'))).toBe(false);
-        } finally { queried.mockRestore(); }
-      }
+      const queried = vi.spyOn(f.store.db, 'prepare');
+      try {
+        const warm = await new ContextCheckpoints(f.store, f.summarize).prepare(
+          f.preview, 'Policy', [], f.policy, AbortSignal.timeout(5000), { apply: true }
+        );
+        expect(warm.messages.map(message => message.content).slice(-6)).toEqual(['Old', 'Answer: Old', 'Old', 'Answer: Old', 'New', 'Answer: New']);
+        expect(queried.mock.calls.some(([sql]) => sql.includes('sequence<=?') || sql.includes('SELECT metadata_json'))).toBe(false);
+      } finally { queried.mockRestore(); }
       f.store.db.transaction(() => {
         f.store.db.exec('DROP TRIGGER session_messages_immutable_update');
         f.store.db.prepare("UPDATE session_messages SET content='changed' WHERE session_id=? AND sequence=1").run(f.session.id);
