@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContextCheckpoints, type CompactionCall } from '../src/context-checkpoints.js';
 import { parseModelPolicy, type LoadedModelPolicy } from '../src/model-policy.js';
 import { TaskStore } from '../src/store.js';
+import { legacySourceDigest, type LegacyCheckpoint } from '@hivemagnus/emberfold/compat';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -39,6 +40,44 @@ function fixture() {
 }
 
 describe('durable context checkpoints', () => {
+  it('reads only the uncovered tail and invalidates a validated source prefix after a journal change', async () => {
+    const f = fixture();
+    try {
+      f.store.db.transaction(() => { for (let n = 0; n < 1_002; n++) f.add('Old'); })();
+      const manager = new ContextCheckpoints(f.store, f.summarize);
+      await manager.prepare(f.preview, 'Policy', [], f.policy, AbortSignal.timeout(15_000), { force: true, apply: true });
+      const { row } = manager.storage.head(f.session.id, true);
+      const checkpoint = row as LegacyCheckpoint;
+      expect(checkpoint.source_watermark).toBe(2_000);
+      let reads = 0;
+      const validate = () => {
+        reads++;
+        if (legacySourceDigest(manager.storage.rows(f.session.id, checkpoint.source_watermark)) !== checkpoint.source_sha256) throw new Error('Source changed');
+      };
+      manager.storage.validateSource(checkpoint, validate);
+      const readsBeforeAppend = reads;
+      f.add('New');
+      const restartedAdapter = new ContextCheckpoints(f.store, f.summarize).storage;
+      restartedAdapter.validateSource(checkpoint, validate);
+      expect(reads).toBe(readsBeforeAppend);
+      expect(restartedAdapter.exchanges(f.preview, checkpoint.source_watermark).map(turn => turn.user.content)).toEqual(['Old', 'Old', 'New']);
+      const queried = vi.spyOn(f.store.db, 'prepare');
+      try {
+        const warm = await new ContextCheckpoints(f.store, f.summarize).prepare(
+          f.preview, 'Policy', [], f.policy, AbortSignal.timeout(5000), { apply: true }
+        );
+        expect(warm.messages.map(message => message.content).slice(-6)).toEqual(['Old', 'Answer: Old', 'Old', 'Answer: Old', 'New', 'Answer: New']);
+        expect(queried.mock.calls.some(([sql]) => sql.includes('sequence<=?') || sql.includes('SELECT metadata_json'))).toBe(false);
+      } finally { queried.mockRestore(); }
+      f.store.db.transaction(() => {
+        f.store.db.exec('DROP TRIGGER session_messages_immutable_update');
+        f.store.db.prepare("UPDATE session_messages SET content='changed' WHERE session_id=? AND sequence=1").run(f.session.id);
+      })();
+      expect(() => restartedAdapter.validateSource(checkpoint, validate)).toThrow('Source changed');
+      expect(reads).toBe(readsBeforeAppend + 1);
+    } finally { f.store.close(); }
+  });
+
   it('rejects publication when the host policy changes during summarization', async () => {
     const fixtureData = fixture();
     fixtureData.add('first'); fixtureData.add('second'); fixtureData.add('third');
